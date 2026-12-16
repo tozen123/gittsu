@@ -1,0 +1,194 @@
+# gittsu Design System
+
+All visual tokens and reusable UI primitives live in `gittsu-ui`. Feature views in `gittsu-workspace` must consume `Theme` tokens and `gittsu-ui` components rather than hardcoding colors or duplicating presentation primitives.
+
+## Visual Identity
+
+gittsu has a calm, warm, high-clarity native desktop look:
+
+- **Warm Neutrals:** Deep warm charcoal surfaces in dark mode (`#141413`–`#262522`) and warm parchment/cream surfaces in light mode (`#F5F4ED`–`#FBFAF9`, never stark `#FFFFFF`), paired with warm stone secondary text.
+- **Single gittsu Sky-Blue Accent:** `#3BB4DB` (the mascot's blue) is the accent fill in both modes. Use it only for primary actions, active indicators, and keyboard focus. Accent-colored *text* uses the separate `accent_text` token (`#5BC3E4` dark / `#1A7090` light), because the bright fill is too light to read as text on parchment. Keeping the accent restrained preserves readability and visual calm.
+- **One Font Everywhere:** Every component (toolbar, sidebar rows, buttons, badges, commit panel) and the diff viewer render with the same monospaced family. See [Typography](#typography-typography).
+- **Tonal Hierarchy over Heavy Borders:** Panes and controls are separated mainly by subtle warm tonal shifts and low-contrast `1px` hairlines, not heavy outlines or drop shadows.
+- **Code-Tool Clarity:** Uncluttered toolbars, scannable file and commit rows, muted semantic Git badges, and crisp unified diffs.
+- **Compact Native Density:** Consistent control heights (`52px` two-line toolbar, `28px` buttons, `34px` file rows, `54px` commit rows, `22px` diff rows), no decorative chrome, and SVG icons only (never emoji or Unicode glyphs).
+
+## Application Header
+
+The header follows the familiar desktop Git client layout: full-height, two-line sections separated by `1px` dividers, sitting on the darkest `background` surface.
+
+| Section | Width | Caption (muted, `11px`) | Title (semibold, `13px`) | Behavior |
+| --- | --- | --- | --- | --- |
+| Repository selector | Current sidebar width (default `310px`); follows the sidebar when it is resized | `Current repository` | Repository name | Dropdown caret; opens the recent-repository popover anchored directly beneath it |
+| Branch selector | `TOOLBAR_SECTION_WIDTH` (`240px`) | `Current branch` | Branch / unborn / detached label | Dropdown caret; opens the branch menu (local and remote branches, `New Branch…`) |
+| Sync call to action | `TOOLBAR_SECTION_WIDTH` (`240px`) | Context description (for example `Check for remote changes`, `2 commits ahead`), or the live progress phase and percent while running | `Publish branch`, `Fetch origin`, `Pull origin`, or `Push origin` | Derived from `BranchInfo::sync_action()`; runs the operation. While any operation runs it shows progress and a cancel button appears |
+| Utilities (right) | content | - | - | Refresh progress text, `READ-ONLY` badge (only when Git is unavailable), cancel button (while running), refresh button, and the hamburger (`Menu`) button |
+
+All sections use the shared `ToolbarSection` component. The open section is highlighted with the `surface` tone and a `2px` accent bar along its bottom edge. Sync actions follow the usual flow: **publish** when nothing tracks the branch, **pull** when behind (pull wins when the branch has diverged), **push** when only ahead, otherwise **fetch**.
+
+### Application menu (hamburger)
+
+The hamburger button opens a right-aligned popover that holds app-level settings, so the header stays free of one-off toggles:
+
+- **Appearance:** `System` (monitor), `Light` (sun), and `Dark` (moon) radio items. The active preference is tinted `surface_selected` and marked with a check. `System` follows the OS appearance live. The choice is saved in the app data folder. `Ctrl+Shift+T` switches between explicit Light and Dark.
+- **Clone Repository…** (`Ctrl+Shift+O`).
+- **Open Repository…** (`Ctrl+O`).
+- **Settings:** visible but disabled, reserving the place for future application settings.
+
+Any open menu closes on `Escape`, on choosing an item, or on a click anywhere outside it (a transparent backdrop under the popover).
+
+## Staging, Commit Panel, and Feedback
+
+- **Changes list:** each row has a `Checkbox` (checked = fully staged, indeterminate = partially staged); the list header has a tri-state "all files" checkbox and a `Discard all…` action. Clicking the checkbox never changes the selected file.
+- **Diff header actions:** `Stage file` / `Unstage file`, `Discard…` (danger), and an `Unstaged | Staged` segmented toggle when the file has both sides. Each hunk header carries a compact `Stage hunk` / `Unstage hunk` button for modified files.
+- **Commit panel:** single-line summary (required) and three-row description `TextInput`s plus a primary `Commit to <branch>` button (`Ctrl+Enter`). The button explains why it is disabled, including conflicts, empty drafts and refreshes. Each repository has its own in-memory draft.
+- **Notices:** a `Notice` bar under the header reports the outcome of each operation (`Success`, `Error`, `Info` tones), with expandable technical details for errors and a dismiss button.
+- **Dialogs:** `Dialog` is a centered panel over an `overlay` scrim. Used for discard confirmation (lists the files, danger confirm button), new branch (validated name), and clone (URL, destination folder with a picker, progress, cancel). `Escape` or clicking the scrim dismisses, except while a clone runs. Keep Tab and Shift+Tab inside the dialog and restore focus on dismissal. Block unrelated workspace shortcuts. Show the complete scrollable discard list and enable confirmation only after review succeeds.
+- Checkboxes expose checked, mixed and unchecked states. Disabled checkboxes skip keyboard activation. Use Space on a focused checkbox to toggle it.
+- Keep branch choices virtualized. Show the remote prefix for tracking branches. For a push, show the resolved remote and destination branch. Label unknown and capped tracking without presenting zero as an exact count.
+
+## Resizable Sidebar
+
+Drag the `6px` handle on the sidebar's right edge to resize the Changes/History sidebar. The handle shows a column-resize cursor and a `2px` accent line while dragging; double-click it to restore the default `310px`. The width is clamped between `SIDEBAR_MIN_WIDTH` (`220px`) and `SIDEBAR_MAX_WIDTH` (`640px`), and always leaves `MAIN_PANE_MIN_WIDTH` (`360px`) for the diff pane. The repository header section and its dropdown follow the sidebar width, so the header stays aligned with the columns below.
+
+## Icons
+
+All interface icons are SVG files embedded in the executable and served to GPUI by `gittsu_ui::Assets` (an `AssetSource`; register it with `Application::with_assets(Assets)`). This follows the approach of [Arke](https://github.com/Koimsurai/Arke): each SVG is a single-color shape that GPUI rasterizes as a mask and tints with the element's `text_color`, so one file works in every theme. Arke's own icons are AGPL-3.0 and are **not** copied. The filled dot is drawn locally for legibility at 14 px. The remaining icons come from **[Lucide](https://lucide.dev)** (ISC license; notice in `crates/gittsu-ui/assets/icons/LICENSE-lucide.txt`). On import, `stroke="currentColor"` becomes `stroke="black"`, because only the shape matters for the mask.
+
+| `Icon` variant | Lucide source | Used for |
+| --- | --- | --- |
+| `Menu` | `menu` | Hamburger application menu |
+| `Monitor` | `monitor` | Current repository section |
+| `GitBranch` | `git-branch` | Current branch section |
+| `ChevronDown` | `chevron-down` | Dropdown caret |
+| `RefreshCw` | `refresh-cw` | Refresh button, Fetch action, loading state |
+| `Upload` | `upload` | Publish repository / branch |
+| `ArrowDown` | `arrow-down` | Pull |
+| `ArrowUp` | `arrow-up` | Push |
+| `ArrowDownUp` | `arrow-down-up` | Sync placeholder (no repository open) |
+| `Sun` / `Moon` | `sun` / `moon` | Light / Dark appearance items |
+| `Check` | `check` | Selected menu item |
+| `CircleAlert` | `circle-exclamation-point` | Error state |
+| `GitCommit` | `git-commit-horizontal` | Commit identifiers |
+| `FolderOpen` | `folder-open` | Open Repository… |
+| `Settings` | `settings` | Settings (future) |
+| `Lock` | `lock` | Read-only marker (reserved) |
+| `Trash2` | `trash-2` | Discard actions |
+| `Plus` / `Minus` | `plus` / `minus` | Stage / unstage file, New Branch, added or untracked / deleted files |
+| `Dot` / `ArrowRight` | local filled dot / `arrow-right` | Modified / renamed files |
+| `X` | `x` | Dismiss notice, cancel operation |
+| `Download` | `download` | Clone Repository… |
+| `CircleCheck` | `circle-check` | Success notice |
+| `Undo2` | `undo-2` | Reserved for undo actions |
+| `Info` | `info` | Informational notice |
+
+To add an icon: copy the Lucide SVG into `crates/gittsu-ui/assets/icons/`, replace `currentColor` with `black`, and add a variant to the `icon_set!` list in `icons.rs`. A unit test checks that every variant is embedded, served, and mask-ready. Only draw a custom SVG (24×24, 2px stroke, round caps and joins, to match) when Lucide has no suitable icon.
+
+## Brand Mark & Application Icon
+
+- **Artwork:** The gittsu ninja cat (sky-blue head, terracotta headband, charcoal mask). The source image is cleaned up (stray background speckles removed, cropped square) with no added outline.
+- **Executable icon:** `crates/gittsu-app/assets/gittsu.ico` holds `16`, `20`, `24`, `32`, `40`, `48`, `64`, `128`, and `256` px frames. `crates/gittsu-app/build.rs` embeds it as Windows icon resource ID `1`, which GPUI uses for the window, taskbar, and Alt+Tab icon, and Explorer uses for the `.exe`. The same resource script adds version info naming the app `gittsu`. Windows reads the `.ico` itself; the app never decodes it.
+- **In-app mark:** `GittsuMark` is pure vector. The shuriken mark is composed of two single-color SVG layers (`crates/gittsu-ui/assets/brand/mark-bevel.svg` and `mark-blade.svg`): sky-blue bevels (`#3BB4DB`) and charcoal blades (`#151514`). They are stacked bottom to top and each is tinted with its fixed brand color (`MarkLayer::rgb`). Like the icons, the layers render through GPUI's SVG mask path, so no PNG or other raster image is decoded at runtime. The mark appears on the welcome screen, not in the header.
+
+## Theme Modes (`ThemeMode`)
+
+Both appearances are first-class citizens via `Theme::dark()`, `Theme::light()`, and `Theme::for_mode(ThemeMode)`. The user's `ThemePreference` (`System` by default, `Light`, or `Dark`) resolves to a mode; `System` reads the window appearance and updates when the OS setting changes.
+
+- **Dark (`ThemeMode::Dark`):** Warm charcoal canvas with stone neutrals and the sky-blue accent.
+- **Light (`ThemeMode::Light`):** Warm parchment canvas with ink/stone typography and the same sky-blue accent fill. It intentionally avoids pure `#FFFFFF` to prevent glare during long code-review sessions.
+
+Switching modes keeps the resolved font family (`Theme::with_font_family`).
+
+## Semantic Color Tokens (`ThemeColors`)
+
+| Token | Dark (`Theme::dark()`) | Light (`Theme::light()`) | Role |
+| --- | --- | --- | --- |
+| `background` | `#141413` | `#F5F4ED` | Base application canvas behind panes |
+| `surface` | `#1C1B18` | `#FBFAF9` | Primary sidebar and content panels |
+| `surface_elevated` | `#262522` | `#EFECE4` | Toolbar, dropdown menus, section headers, and input frames |
+| `surface_hover` | `#2E2D29` | `#E8E4DA` | Subtle interactive hover feedback on rows and controls |
+| `surface_selected` | `#1E2C31` | `#DCEEF4` | Calm accent-tinted active row and tab selection |
+| `border` | `#36342F` | `#DDD8CC` | Primary structural `1px` pane dividers and control outlines |
+| `border_subtle` | `#282723` | `#E9E5DC` | Low-contrast hairlines separating list rows and headers |
+| `text_primary` | `#F0EFEA` | `#1E1D1A` | Primary labels, filenames, and diff code |
+| `text_secondary` | `#B0AEA5` | `#5C5A54` | Parent paths, commit metadata, and secondary labels |
+| `text_muted` | `#87867F` | `#85827A` | Line numbers, placeholders, and disabled labels |
+| `accent` | `#3BB4DB` | `#3BB4DB` | gittsu sky-blue accent fill (primary buttons, active indicators) |
+| `accent_hover` | `#5BC3E4` | `#2FA6CD` | Hover state of `accent` |
+| `accent_pressed` | `#2A9DC3` | `#2693B8` | Pressed state of `accent` |
+| `accent_foreground` | `#0B1A20` | `#0B1A20` | Text/icon color on `accent` fills (about 7.4:1 contrast) |
+| `accent_text` | `#5BC3E4` | `#1A7090` | Accent-colored text on regular surfaces (commit hashes, progress text); at least 4.5:1 |
+| `focus_ring` | `#5BC3E4` | `#2693B8` | Keyboard focus-visible outline |
+| `success` | `#74A876` | `#3D7A47` | Added / clean / read-only semantic accent (muted sage) |
+| `warning` | `#D49B54` | `#A66D24` | Modified / untracked semantic accent (warm ochre) |
+| `danger` | `#D66B5E` | `#B84237` | Deleted / conflicted / error semantic accent (muted brick) |
+| `diff_added_background` | `#1D271E` | `#EBF3EC` | Subtle sage-tinted background for added diff lines |
+| `diff_added_foreground` | `#92C994` | `#2C6235` | Foreground text and `+` sigil for added diff lines |
+| `diff_removed_background` | `#2B1E1D` | `#F7E9E7` | Subtle brick-tinted background for removed diff lines |
+| `diff_removed_foreground` | `#E69187` | `#9E342A` | Foreground text and `-` sigil for removed diff lines |
+| `diff_hunk_background` | `#23211E` | `#ECE8DF` | Warm neutral banner for unified diff hunk headers (`@@ ... @@`) |
+| `diff_line_number` | `#7A7972` | `#8F8C84` | Dual-gutter old/new line numbers |
+| `selection` | `#3BB4DB` at 35% | `#3BB4DB` at 28% | Selected text inside `TextInput` |
+| `overlay` | `#000000` at 60% | `#1E1D1A` at 35% | Scrim behind dialogs |
+
+## Spacing Scale (`Spacing`)
+
+Strict 4px base grid: `4`, `8`, `12`, `16`, `20`, `24`, `32` logical pixels (`XS`, `SM`, `MD`, `LG`, `XL`, `XXL`, `XXXL`).
+
+## Typography (`Typography`)
+
+**Exactly one font family** is used for all text: diffs, line numbers, and every main component. It is a monospaced system font (nothing bundled, so the executable stays small):
+
+| Platform | Preferred | Guaranteed fallback (`DEFAULT_FONT_FAMILY`) |
+| --- | --- | --- |
+| Windows | `Cascadia Mono` | `Consolas` |
+| macOS | `SF Mono` | `Menlo` |
+| Linux | `JetBrains Mono`, `DejaVu Sans Mono` | `monospace` |
+
+How it is resolved and applied:
+
+1. `WorkspaceView` calls `Typography::resolve_font_family(&text_system.all_font_names())` **once** at construction. This picks the first installed entry of `FONT_FAMILY_CANDIDATES`. GPUI silently substitutes the *proportional* system UI font for a missing family, which would misalign diff columns, so the family is never hard-coded blindly.
+2. The result is stored in `Theme.typography.font_family`. The window root sets it **once**, and every element inherits it. Components and views must **not** call `.font_family(...)` themselves.
+
+Hierarchy comes from size and weight alone:
+
+- **Application Title:** `14px` semibold
+- **Section Heading / Toolbar Title / Body:** `13px` (semibold for headings and titles)
+- **Secondary Text / Button Text / Code:** `12px`
+- **Caption / Badge / Toolbar Caption / Diff Line Numbers:** `11px`
+
+## Reusable Components (`gittsu-ui`)
+
+- `ToolbarSection` (full-height two-line header section: icon, muted caption, semibold title, optional dropdown caret, active accent bar, disabled reason exposed to assistive technology)
+- `GittsuMark` (layered-vector shuriken brand mark, configurable square size)
+- `Icon` (enum of embedded SVG icons; `Icon::element(size, color)` returns a tinted GPUI `svg()`)
+- `Button` (Primary, Secondary, Subtle, Danger variants; `compact()` 18px size for hunk headers; `accent_foreground` contrast on primary fills; explicit disabled state with reason; keyboard focus-visible ring)
+- `Checkbox` (unchecked / checked / indeterminate via `CheckState::from_counts`; accessible `CheckBox` role; clicks do not reach the parent row)
+- `TextInput` (stateful entity: single-line or multi-line, IME support through `EntityInputHandler`, selection, clipboard, placeholder, disabled state; emits `Changed` and `Submit`; bind `text_input::keybindings()`)
+- `Dialog` (modal panel over the `overlay` scrim with title, description, body, and action row)
+- `Notice` (Info / Success / Error banner with optional expandable detail and dismiss)
+- `ProgressBar` (determinate fraction or indeterminate)
+- `IconButton` (compact SVG-icon action button with accessible label, focus ring, and disabled state)
+- `SegmentedControl` (Changes / History tab switcher with subtle active elevation and count badge)
+- `StatusBadge` for compact text labels. File rows use a plus for added or untracked, a minus for deleted, a dot for modified, an arrow for renamed and an alert icon for conflicts.
+- `FileRow` (filename prominent, parent directory subtle, 16 px status icons in staged then unstaged order, with a plus for added or untracked files, minus for deletions, dot for edits, right arrow for renames and alert for conflicts, tonal hover/selection)
+- `EmptyState` (structured title, description, optional secondary hint)
+- `LoadingState` (calm non-blocking progress notice)
+- `ErrorState` (plain-language error summary, expandable technical details, recovery actions)
+- `FieldFrame` (warm-bordered read-only field frame)
+
+## Diff Visualization
+
+Unified diff layout designed for long reading sessions:
+
+- File summary header showing relative path, independent staged/unstaged status summary, and muted `+added / -removed` counts.
+- Virtualized rows (`uniform_list`) for hunk headers (`@@ -a,b +c,d @@`) and diff lines, indexing hunk offsets once and formatting only visible rows.
+- Fixed-width old/new line number gutters, `+`/`-`/` ` change sign column, and content in the single application font (monospaced, so columns align) with horizontal scroll support.
+- Dedicated states for binary files, large files, clean changesets, no selection, unavailable real diffs, loading, and errors.
+
+## Design Trade-offs
+
+- **One monospaced font instead of a UI + code pair:** Paths, hashes, branch names, and code share one rhythm, and the diff viewer can never drift out of alignment with the UI font. The trade-off is that monospaced labels are wider than a proportional UI font, so the header and sidebar truncate long names with an ellipsis instead of wrapping.
+- The application uses installed monospace fonts with a platform fallback. See [performance measurements](PERFORMANCE.md) for results and limits.
+- **Single accent family:** The sky-blue accent is used for interactive chrome, and muted sage/ochre/brick strictly for Git semantics. This prevents visual noise while keeping large diffs scannable. The bright `#3BB4DB` fill always carries dark `accent_foreground` text, because white text on it would fall below 3:1 contrast.
+- **System appearance through GPUI instead of a platform watcher:** `window.appearance()` and `observe_window_appearance` already report the OS light/dark setting on every platform, so no registry or listener code is needed in `gittsu-platform`.

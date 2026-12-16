@@ -1,0 +1,18 @@
+[package]
+name = "gittsu-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure domain models, state transitions, and Git backend contracts for gittsu"
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

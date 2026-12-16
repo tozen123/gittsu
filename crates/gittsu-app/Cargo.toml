@@ -1,0 +1,37 @@
+[package]
+name = "gittsu-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native desktop application composition root for gittsu"
+
+[lib]
+name = "gittsu_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gittsu"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+gittsu-core.workspace = true
+gittsu-git.workspace = true
+gittsu-platform.workspace = true
+gittsu-ui.workspace = true
+gittsu-workspace.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true
+
+[dev-dependencies]
+cargo_metadata.workspace = true
+
+[lints]
+workspace = true

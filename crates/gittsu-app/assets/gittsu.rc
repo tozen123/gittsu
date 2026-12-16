@@ -1,0 +1,30 @@
+// Windows resource script for the gittsu executable.
+// GPUI loads the window, taskbar, and Alt+Tab icon from icon resource ID 1.
+// GITTSU_VERSION / GITTSU_VERSION_STR are defined by build.rs from the Cargo version.
+#include <winver.h>
+
+1 ICON "gittsu.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION GITTSU_VERSION
+PRODUCTVERSION GITTSU_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "gittsu"
+      VALUE "FileVersion", GITTSU_VERSION_STR
+      VALUE "InternalName", "gittsu"
+      VALUE "OriginalFilename", "gittsu.exe"
+      VALUE "ProductName", "gittsu"
+      VALUE "ProductVersion", GITTSU_VERSION_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

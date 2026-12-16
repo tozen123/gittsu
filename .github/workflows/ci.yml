@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows x86_64 MSVC (Primary)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check workspace targets
+        run: cargo check --workspace --all-targets --locked
+
+      - name: Run Clippy lints
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run workspace tests (unit, integration, headless GPUI, architecture)
+        run: cargo test --workspace --locked
+
+      - name: Check public documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+
+      - name: Verify debug build
+        run: cargo build --workspace --locked
+
+      - name: Verify release build
+        run: cargo build --release -p gittsu-app --locked
+
+      - name: Run isolated native smoke on a requested Windows launch
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: ./scripts/smoke.ps1
+
+  windows-msrv:
+    name: Windows workspace on Rust 1.95
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo +1.95.0 check --workspace --all-targets --locked
+
+  git-minimum:
+    name: Git 2.30 integration
+    runs-on: ubuntu-latest
+    container: debian:bullseye-slim
+    steps:
+      - name: Install Git and build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git build-essential pkg-config ca-certificates curl cmake
+          git --version | grep -E '^git version 2[.]30[.]'
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p gittsu-git --locked
+
+  linux-portable-crates:
+    name: Linux Portable Crates (core, git, platform)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Lint portable crates
+        run: cargo clippy -p gittsu-core -p gittsu-git -p gittsu-platform --all-targets --locked -- -D warnings
+
+      - name: Test portable crates
+        run: cargo test -p gittsu-core -p gittsu-git -p gittsu-platform --locked

@@ -1,0 +1,94 @@
+# Testing Strategy
+
+gittsu uses layered automated testing to verify domain logic, real Git correctness, UI interaction behavior, and architectural integrity.
+
+## Test Layers
+
+### 1. Domain Unit Tests (`gittsu-core`)
+Fast, pure, deterministic tests verifying:
+- Repository snapshot loading transitions and `LoadState` modeling.
+- Clean working tree representation (zero changed files).
+- Modified, added, deleted, renamed, untracked, and conflicted file status representation.
+- Independent staged and unstaged status coexistence on the same file.
+- Selection preservation across refreshes when the selected file still exists.
+- Selection invalidation when the selected file disappears after refresh.
+- Failure state transitions never producing a misleading clean-repository state.
+- Deterministic `MockGitBackend` fixtures with per-repository call recording.
+
+### 2. Real Git Integration Tests (`gittsu-git`)
+Test Git commands run inside disposable directories with isolated configuration (ignoring user global/system Git config via `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL` pointing to a temporary file).
+
+**Prerequisite:** `git` CLI installed on `PATH` for fixture creation (the `gix` backend itself does not shell out to `git`).
+
+Covered scenarios:
+- Repository discovery from root and nested subdirectories.
+- Invalid or non-repository path returning `GitError::RepositoryNotFound` / `InvalidRepository`.
+- Clean working tree.
+- Untracked files.
+- Unstaged modified files.
+- Unstaged deleted files.
+- Staged additions/modifications.
+- Simultaneous staged and unstaged changes on the same file.
+- Unborn branch (fresh `git init` with no commits) and detached `HEAD`.
+- Compare porcelain status plus bytes of the index, HEAD, main branch ref, configuration and selected tracked and untracked files before and after inspection.
+- Staged and unstaged diff sides of a partially staged file computed independently.
+
+`tests/cli_operations.rs` exercises `CliGitOperations` against sandboxed repositories with an isolated global config (`GIT_CONFIG_GLOBAL` pointing at a temporary file, `GIT_CONFIG_NOSYSTEM=1`) and local bare remotes, so no network or user configuration is involved:
+- Staging/unstaging files (including glob-like names such as `new file [1].txt`) and unstaging before the first commit.
+- Staging and unstaging single hunks; refusing stale hunks; `core.autocrlf=true` diffs and stages clean content (regression test for the CRLF false-diff bug).
+- Discard keeps staged content and ignored files.
+- Commit summary/description; empty message and nothing-to-commit errors.
+- Branch create/list/switch, invalid names, switching refused over conflicting local changes.
+- Clone, push, fetch, fast-forward pull, publishing a new branch, switching to a remote branch.
+- Diverged pull and outdated push rejected as `SyncRejected`; push without a remote.
+- Clone into a non-empty folder refused; failed clones clean up.
+- Cancellation of a hanging remote operation (`GIT_SSH_COMMAND` that sleeps) returns promptly with `OperationCancelled`.
+
+Unit tests cover Git version parsing, progress-line parsing, error classification, stderr buffering, and pathspec batching.
+
+### 3. Headless GPUI Component & Workspace Tests (`gittsu-ui` & `gittsu-workspace`)
+Executed with GPUI 0.3.0's `test-support` feature (`#[gpui::test]` and `TestAppContext`):
+- `gittsu-ui`: component rendering, disabled button click suppression, keyboard focus tracking, action dispatch, empty states, loading states, and error states.
+- `gittsu-workspace`: Changes/History tab switching, file and commit selection, repository switching, deterministic stale-result rejection (using channel/barrier synchronization rather than arbitrary `sleep`), loading/failure state transitions, and refresh selection preservation.
+- `gittsu-workspace` with `MockGitOperations`: staging checkboxes and stage-all, operation serialization and post-operation refresh, typing a commit message (simulated keyboard input) and committing, failed commits keeping the message, discard confirmation (cancel, Escape, confirm), hunk buttons and the Unstaged/Staged toggle, push success and rejection notices, cancelling a fetch, branch menu switching and new-branch validation, the clone dialog deriving its destination and opening the clone, read-only behaviour without Git, and persisting the appearance preference.
+
+> **Limitation:** Headless GPUI tests verify element tree construction, state transitions, focus, and action dispatch. They do not verify GPU shader output, native DirectX presentation, DPI scaling, or OS screen-reader integration.
+
+### 4. Regression matrix for changes to repository operations
+
+| Scenario | Must prove |
+| --- | --- |
+| Two worktrees share a relative filename | Modal shortcuts cannot retarget discard. Switching or refreshing invalidates review. Check recorded repository IDs and zero writes |
+| Same hunk header, changed bytes or competing index writer | Staging and unstaging reject stale input. Compare the actual index, including when the last line has no newline |
+| A separate writer adds a note while clone runs | Wait for observable private clone metadata. Cancel and verify the independent note survives |
+| Fetch upstream differs from push remote | Compare tips of both disposable remotes. Reconfigure the destination mid-review and expect refusal. Select a branch with a duplicate short name |
+| A commit finishes after more edits or a switch | Submit and edit before releasing GPUI callbacks. Preserve the newer draft and deliver feedback to the original repository |
+| Unreadable storage or concurrent updates | Preserve the original bytes on error and retain unrelated settings across writers |
+| Large or missing data | Cover history reuse and invalidation, a missing tracking ref, aggregate preview omissions, virtual row boundaries and bounded output without a newline |
+| Input and focus | Cover IME composition, UTF-16 ranges, grapheme deletion, multiline clipboard actions, disabled and mixed checkboxes, forward and reverse Tab and restored focus |
+| Sensitive text | Use synthetic markers in URLs and diagnostics. Verify user-facing messages and debug representations before sharing errors |
+
+Use disposable directories and local remotes. Keep mutations out of the developer checkout. Use synchronization or observable state with a timeout for races. A regression must assert the desired final state and the data that must remain untouched.
+
+### 5. Architecture and automation
+
+The [architecture suite](../crates/gittsu-app/tests/architecture.rs) checks normal and build dependency edges, inherited workspace lints, recursive feature colors and subprocess placement. It confirms nested workspace modules are included. These textual checks cannot prove that every render function is pure.
+
+Run from the workspace root in this order.
+
+```powershell
+cargo fmt --all -- --check
+cargo check --workspace --all-targets --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --workspace --locked
+cargo build --release -p gittsu-app --locked
+```
+
+CI also builds public docs with `RUSTDOCFLAGS=-D warnings`. Independent jobs check Windows on Rust 1.95, exercise Git 2.30 in a Debian container and check the portable crates on Linux. A job definition alone is not a passing result. The size-optimized profile is opt-in only.
+
+### 6. Desktop and performance checks
+
+Run `./scripts/smoke.ps1` on Windows after the release build, or request a manual CI run. The script builds an isolated profile and a disposable repository with 500 untracked files, starts the app with a timer, requires a workspace frame callback and a loaded repository frame callback, then checks the recorded recent path. The script cleans up its own temporary directory. Use `-Files 10000 -DelayMs 10000` for a larger run. A graphical desktop and working GPUI renderer are required.
+
+Manually verify high DPI, resizing, scrolling, keyboard focus indicators, first commit, cancellation and retry. With a native screen reader check announcements for labels, checked, mixed, unchecked and disabled states. Record OS and reader versions. A headless test or timed launch cannot verify those announcements or GPU output. See [performance](PERFORMANCE.md) for the release example and measurement boundaries.

@@ -1,0 +1,21 @@
+[package]
+name = "gittsu-workspace"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Application-level GPUI views, entities, and background task orchestration for gittsu"
+
+[dependencies]
+gittsu-core.workspace = true
+gittsu-ui.workspace = true
+gpui.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gittsu-core = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

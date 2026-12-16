@@ -1,0 +1,78 @@
+# gittsu Architecture
+
+gittsu is structured as a modular Rust 2024 Cargo workspace (resolver 3) with strict unidirectional dependency boundaries.
+
+## Workspace Dependency Diagram
+
+```text
+gittsu-app (composition root, binary `gittsu`)
+├── gittsu-workspace (GPUI views, entities, task orchestration)
+│   ├── gittsu-core (domain models, state transitions, GitBackend and GitOperations traits)
+│   └── gittsu-ui (theme tokens, reusable GPUI primitives)
+├── gittsu-git (gix GitBackend reads + system git CLI GitOperations mutations)
+│   └── gittsu-core
+├── gittsu-platform (OS directories, folder picker, recent repositories, settings)
+├── gittsu-core
+└── gittsu-ui
+```
+
+## Crate Responsibilities
+
+| Crate | Type | Responsibility | Forbidden Dependencies |
+| --- | --- | --- | --- |
+| `gittsu-core` | Library | Domain models (`RepositoryId`, `RepositorySummary`, `RepositorySnapshot`, `BranchInfo`, `BranchSummary`, `CommitSummary`, `FileStatus`, `FileChange`, `DiffSide`, `HunkSelection`, `CommitMessage`, `DiffHunk`, `GitError`), the `GitBackend` (reads) and `GitOperations` (mutations) traits, `CancellationToken` / `OperationProgress`, pure `RepositoryState` transitions, and feature-gated `MockGitBackend` / `MockGitOperations`. | `gpui`, `gix`, filesystem I/O, network, subprocesses, other gittsu crates |
+| `gittsu-git` | Library | `GixGitBackend`: discovery, status, byte-exact diffs (clean-filtered), history, and branch lists via `gix`. `CliGitOperations`: every mutation through the system `git` executable, with progress parsing, cancellation, and error classification. The only crate allowed to spawn processes. | `gpui`, `gittsu-platform`, `gittsu-ui`, `gittsu-workspace`, `gittsu-app` |
+| `gittsu-platform` | Library | Native OS interactions: application directories, folder picker, recent repositories, the `SettingsStore` (theme preference), and the default clone folder. | `gpui`, `gix` and all other workspace crates |
+| `gittsu-ui` | Library | Centralized design tokens (`Theme`, `ThemeColors`, `ThemePreference`, `Spacing`, `Typography`), stateless `RenderOnce` components (`Button`, `IconButton`, `Checkbox`, `Dialog`, `Notice`, `ProgressBar`, `SegmentedControl`, `StatusBadge`, `FileRow`, `EmptyState`, `LoadingState`, `ErrorState`), and the stateful `TextInput` entity. | All other workspace crates, `gix`, filesystem I/O |
+| `gittsu-workspace` | Library | Application GPUI entities (`WorkspaceView`), repository session management, Changes/History views, virtualized diff viewer with hunk actions, commit panel, branch menu, dialogs, toolbar, keyboard actions, and background task lifecycle. Receives `Arc<dyn GitBackend>` and `Option<Arc<dyn GitOperations>>` via dependency injection. | `gittsu-git`, `gittsu-platform`, `gittsu-app`, `gix` |
+| `gittsu-app` | Binary + Library | Composition root: CLI argument parsing, `tracing` initialization, platform paths, Git detection, concrete backend construction, settings persistence, GPUI `application()` startup, keybinding registration, window creation, and clean shutdown. | Nothing may depend on `gittsu-app` |
+
+## Ownership and boundaries
+
+The composition root constructs `Arc<dyn GitBackend>` for reads and an optional `Arc<dyn GitOperations>` for writes. It also injects the folder picker and persistence callbacks. A missing or timed-out Git executable leaves the read backend usable. Keep OS and Git libraries behind these interfaces.
+
+| Owner | Data and decisions | Lifetime |
+| --- | --- | --- |
+| `gittsu-core::RepositoryState` | Accepted snapshot, selected indices, derived counts and load status | One active snapshot, retained while refreshing the same repository |
+| `workspace/session.rs` | Draft text and its revision pair, notices, dialog focus and invalidation | Per repository within this window. Drafts are memory-only |
+| `workspace/loading.rs` | Discovery, snapshot requests, lazy file and commit details, recent-record scheduling | Request generation and repository ID. Detail loads also follow selection and side |
+| `workspace/git_actions.rs` | Review requests, branch loading, one active write, progress, cancellation and outcomes | Dialog, branch or operation generation plus the captured target |
+| `workspace.rs` and the pane modules | Keyboard routing, navigation, layout and delegated rendering in `toolbar`, `sidebar`, `main_pane` and `overlays` | One window |
+| `gittsu-ui` | Control families under `components/` and text selection, composition and edit revisions in `text_input.rs` | GPUI handle or element |
+| `gittsu-git` | Read policy, history cache, exact review identities, command policy, subprocess lifetime and diagnostics | One backend or command. Keep command construction separate from pipe handling |
+| `gittsu-platform` | Native paths, dialogs and serialized replacement of settings and recents | Per-user files, shared by application windows |
+
+## Read lifecycle
+
+1. On activation, save the previous repository's draft and notice, invalidate open overlays and branch results, then restore the new session. Invalidate a pending discard on every refresh.
+2. Increment the request generation before spawning work. Capture the identity and owned inputs. Use GPUI's background executor for blocking work. Release entity borrows before awaiting anything.
+3. Accept a completion only when its generation and repository still match. For details also verify the requested selection. Dropping an old task cannot guarantee an already running worker stopped.
+4. Apply the accepted result and recompute selected indices and counts together. Schedule recent-path persistence only after a successful open. A refresh may retain the old view for browsing while it runs. Block writes until authoritative state returns.
+5. Represent failure explicitly. An unavailable history or upstream has its own state. A repository load error must never produce a clean working tree. Retain only the latest successful history cache entry keyed by worktree and full HEAD ID.
+
+## Write lifecycle
+
+| Phase | Required invariant | Regression to exercise |
+| --- | --- | --- |
+| Begin | Require operations support and a free write slot. Validate current load state and action-specific preconditions in the handler as well as the button | Trigger two commands before the first refresh finishes |
+| Review | Capture repository, generation, side and the data the user approved. Isolate modal shortcuts and focus | Open discard, use Ctrl+O, switch programmatically and try to confirm |
+| Revalidate | Check the current worktree or index and destination immediately before mutation. Fail closed on uncertainty | Edit a line without changing its hunk header, replace an index entry, or redirect a push remote |
+| Execute | Pass owned inputs and `OperationContext` to a worker. Publish only complete output from locations the operation owns | Cancel a clone while another writer adds an unrelated file |
+| Complete | Check operation generation. Send feedback to the originating repository. Clear only the submitted draft revision. Refresh an active target after success, failure or cancellation | Type a new draft or switch repositories while a commit runs |
+
+A reviewed hunk uses a content digest and Git's index lock. Discard rechecks the index, paths, status and on-disk contents, then restores and cleans in separate commands. That sequence cannot provide a filesystem transaction. A push binds the configured target and current tip to an explicit destination ref. See [Git backend](GIT_BACKEND.md) for limitations, cancellation semantics and recovery.
+
+## Resource boundaries
+
+- Keep shared collections in `Arc<[T]>`. Virtualize files, history, branch choices and diff lines. `DiffRows` indexes hunk starts and formats visible rows on demand. Avoid repository-wide scans on every frame or keystroke.
+- Bound file conversion, commit previews, subprocess output and incomplete progress lines. Display when results are capped. Measure row preparation separately from rendering and I/O.
+- Serialize background preference and recent-path writes in request order. Lock a stable sibling across the read, update and same-directory replacement. Propagate existing-file read errors.
+- Retain native path identity at every boundary. Only display strings can be lossy. Use structured operational telemetry and filter diagnostics before presentation.
+
+## Extending the application
+
+Start with the read or write contract and the state transition in `gittsu-core`. Define which changes invalidate the action, who owns temporary data and what can already have succeeded when an error arrives. Implement Git policy inside the adapter, inject through the composition root and wire the action and disabled reason to the same guard. Keep reusable presentation in `gittsu-ui`.
+
+The [architecture tests](../crates/gittsu-app/tests/architecture.rs) use Cargo metadata to check allowed first-party, GPUI and Git dependencies, including build dependencies. Source checks recurse through nested modules for subprocess calls and literal feature colors. These are textual guardrails. Review aliases, side effects and callback ownership manually. New crates require an explicit dependency decision and test update.
+
+Follow the [coding standards](CODING_STANDARDS.md) and [testing strategy](TESTING_STRATEGY.md) before changing a contract or a release gate.

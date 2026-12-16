@@ -1,0 +1,285 @@
+use super::*;
+
+impl WorkspaceView {
+    pub(super) fn clear_diff_cache(&mut self) {
+        self.diff_generation = self.diff_generation.wrapping_add(1);
+        self.active_diff_task = None;
+        self.loaded_file_diff = None;
+        self.loaded_commit_detail = None;
+        self.diff_loading = false;
+        self.diff_error = None;
+        self.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+    }
+
+    pub(super) fn load_active_repository(&mut self, same_repository: bool, cx: &mut Context<Self>) {
+        let Some(target_repo) = self.active_repository().cloned() else {
+            return;
+        };
+
+        self.request_generation = self.request_generation.wrapping_add(1);
+        let generation = self.request_generation;
+        let target_id = target_repo.id.clone();
+        let backend = Arc::clone(&self.backend);
+        self.dismiss_dialog(cx);
+
+        self.state.begin_load(same_repository);
+        if !same_repository {
+            self.clear_diff_cache();
+        }
+        cx.notify();
+
+        tracing::debug!(
+            generation,
+            same_repository,
+            "starting background repository load"
+        );
+
+        let task = cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let discovered = match backend.discover_repository(&target_repo.path) {
+                        Ok(mut found) => {
+                            found.id = target_repo.id.clone();
+                            found
+                        }
+                        Err(_) => target_repo.clone(),
+                    };
+                    let snapshot = backend.load_snapshot(&discovered)?;
+                    Ok(snapshot)
+                })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                view.apply_background_result(&target_id, generation, result, cx);
+            });
+        });
+
+        self.active_load_task = Some(task);
+    }
+
+    /// Applies an asynchronous background load result only if both repository identity
+    /// and request generation still match the active session.
+    pub fn apply_background_result(
+        &mut self,
+        repo_id: &RepositoryId,
+        generation: u64,
+        result: Result<RepositorySnapshot, GitError>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.request_generation || self.active_repo_id.as_ref() != Some(repo_id) {
+            tracing::debug!(
+                generation,
+                active_generation = self.request_generation,
+                "discarding stale background repository response"
+            );
+            return;
+        }
+
+        let result = result.and_then(|snapshot| {
+            if &snapshot.summary.id == repo_id {
+                Ok(snapshot)
+            } else {
+                Err(GitError::BackendFailure {
+                    message: "Repository identity changed while loading. Reopen the repository."
+                        .into(),
+                    detail: String::new(),
+                })
+            }
+        });
+        match result {
+            Ok(snapshot) => {
+                if let Some(entry) = self
+                    .repositories
+                    .iter_mut()
+                    .find(|repo| repo.id == snapshot.summary.id)
+                {
+                    entry.name.clone_from(&snapshot.summary.name);
+                    entry.path.clone_from(&snapshot.summary.path);
+                }
+                if !matches!(
+                    self.state.load_state(),
+                    gittsu_core::LoadState::Refreshing(_)
+                ) && let Some(record) = self.services.record_recent_repo.clone()
+                {
+                    let path = snapshot.summary.path.clone();
+                    self.persist(move || record(&path), cx);
+                }
+                self.state.apply_snapshot(snapshot);
+                self.show_error_details = false;
+                self.clear_diff_cache();
+                self.sync_selected_diff(cx);
+            }
+            Err(error) => {
+                tracing::warn!("repository load failed");
+                self.state.apply_failure(error);
+                self.clear_diff_cache();
+                self.show_error_details = false;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn sync_selected_diff(&mut self, cx: &mut Context<Self>) {
+        self.diff_error = None;
+
+        match self.state.active_tab() {
+            SidebarTab::Changes => {
+                let Some(snapshot) = self.state.snapshot() else {
+                    self.clear_diff_cache();
+                    return;
+                };
+                let Some(change) = self.state.selected_file_change().cloned() else {
+                    self.clear_diff_cache();
+                    return;
+                };
+                if !change.has_side(self.diff_side) {
+                    self.diff_side = change.default_diff_side();
+                }
+
+                if !matches!(change.diff, FileDiff::Pending) {
+                    self.diff_loading = false;
+                    self.loaded_file_diff = None;
+                    self.cached_diff_rows = flatten_diff_rows(&change.diff);
+                    return;
+                }
+
+                if let Some((loaded_path, side, diff)) = &self.loaded_file_diff
+                    && loaded_path.as_path() == change.path.as_path()
+                    && *side == self.diff_side
+                {
+                    self.diff_loading = false;
+                    self.cached_diff_rows = flatten_diff_rows(diff);
+                    return;
+                }
+
+                self.spawn_file_diff_load(snapshot.summary.clone(), change, cx);
+            }
+            SidebarTab::History => {
+                let Some(snapshot) = self.state.snapshot() else {
+                    self.clear_diff_cache();
+                    return;
+                };
+                let Some(commit) = self.state.selected_commit_summary().cloned() else {
+                    self.clear_diff_cache();
+                    return;
+                };
+
+                if !matches!(commit.diff, FileDiff::Pending) {
+                    self.diff_loading = false;
+                    self.loaded_commit_detail = None;
+                    self.cached_diff_rows = flatten_diff_rows(&commit.diff);
+                    return;
+                }
+
+                if let Some(detail) = &self.loaded_commit_detail
+                    && detail.commit_id == commit.id
+                {
+                    self.diff_loading = false;
+                    self.cached_diff_rows = flatten_diff_rows(&detail.diff);
+                    return;
+                }
+
+                self.spawn_commit_detail_load(snapshot.summary.clone(), commit.id, cx);
+            }
+        }
+    }
+
+    fn spawn_file_diff_load(
+        &mut self,
+        summary: RepositorySummary,
+        change: FileChange,
+        cx: &mut Context<Self>,
+    ) {
+        self.diff_generation = self.diff_generation.wrapping_add(1);
+        let diff_gen = self.diff_generation;
+        let repo_id = summary.id.clone();
+        let target_path = change.path.clone();
+        let side = self.diff_side;
+        let backend = Arc::clone(&self.backend);
+
+        self.diff_loading = true;
+        self.loaded_file_diff = None;
+        self.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+
+        let task = cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { backend.load_file_diff(&summary, &change, side) })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                if view.diff_generation != diff_gen
+                    || view.active_repo_id.as_ref() != Some(&repo_id)
+                    || view.state.selected_file() != Some(target_path.as_path())
+                    || view.diff_side != side
+                {
+                    return;
+                }
+                view.diff_loading = false;
+                match result {
+                    Ok(diff) => {
+                        view.cached_diff_rows = flatten_diff_rows(&diff);
+                        view.loaded_file_diff = Some((target_path, side, diff));
+                        view.diff_error = None;
+                    }
+                    Err(err) => {
+                        view.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+                        view.diff_error = Some(err);
+                    }
+                }
+                cx.notify();
+            });
+        });
+
+        self.active_diff_task = Some(task);
+    }
+
+    fn spawn_commit_detail_load(
+        &mut self,
+        summary: RepositorySummary,
+        commit_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.diff_generation = self.diff_generation.wrapping_add(1);
+        let diff_gen = self.diff_generation;
+        let repo_id = summary.id.clone();
+        let target_commit_id = commit_id.clone();
+        let backend = Arc::clone(&self.backend);
+
+        self.diff_loading = true;
+        self.loaded_commit_detail = None;
+        self.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+
+        let task = cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { backend.load_commit_detail(&summary, &commit_id) })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                if view.diff_generation != diff_gen
+                    || view.active_repo_id.as_ref() != Some(&repo_id)
+                    || view.state.selected_commit() != Some(target_commit_id.as_str())
+                {
+                    return;
+                }
+                view.diff_loading = false;
+                match result {
+                    Ok(detail) => {
+                        view.cached_diff_rows = flatten_diff_rows(&detail.diff);
+                        view.loaded_commit_detail = Some(detail);
+                        view.diff_error = None;
+                    }
+                    Err(err) => {
+                        view.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+                        view.diff_error = Some(err);
+                    }
+                }
+                cx.notify();
+            });
+        });
+
+        self.active_diff_task = Some(task);
+    }
+}

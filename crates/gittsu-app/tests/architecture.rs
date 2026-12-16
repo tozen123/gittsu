@@ -1,0 +1,180 @@
+//! Automated architecture and crate-boundary enforcement tests for gittsu.
+//!
+//! Uses `cargo_metadata` and focused source inspection to enforce the engineering rules
+//! documented in `docs/ARCHITECTURE.md` and `AGENTS.md`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use cargo_metadata::{DependencyKind, MetadataCommand};
+
+fn workspace_root() -> PathBuf {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    manifest_dir
+        .parent()
+        .and_then(Path::parent)
+        .expect("crates/gittsu-app must live two levels beneath workspace root")
+        .to_path_buf()
+}
+
+fn normal_dependencies_by_crate() -> HashMap<String, HashSet<String>> {
+    let metadata = MetadataCommand::new()
+        .manifest_path(workspace_root().join("Cargo.toml"))
+        .no_deps()
+        .exec()
+        .expect("cargo metadata must succeed");
+
+    let mut map = HashMap::new();
+    for pkg in metadata.packages {
+        let deps: HashSet<String> = pkg
+            .dependencies
+            .into_iter()
+            .filter(|dep| matches!(dep.kind, DependencyKind::Normal | DependencyKind::Build))
+            .map(|dep| dep.name)
+            .collect();
+        map.insert(pkg.name.to_string(), deps);
+    }
+    map
+}
+
+#[test]
+fn enforces_strict_workspace_dependency_boundaries() {
+    let deps = normal_dependencies_by_crate();
+
+    let allowed: [(&str, &[&str]); 6] = [
+        ("gittsu-core", &[]),
+        ("gittsu-git", &["gittsu-core", "gix"]),
+        ("gittsu-platform", &[]),
+        ("gittsu-ui", &["gpui"]),
+        ("gittsu-workspace", &["gittsu-core", "gittsu-ui", "gpui"]),
+        (
+            "gittsu-app",
+            &[
+                "gittsu-core",
+                "gittsu-git",
+                "gittsu-platform",
+                "gittsu-ui",
+                "gittsu-workspace",
+                "gpui",
+                "gpui_platform",
+            ],
+        ),
+    ];
+    assert_eq!(
+        allowed.len(),
+        deps.len(),
+        "Review boundaries for every new workspace member"
+    );
+    for (name, approved) in allowed {
+        for dep in deps.get(name).expect("missing workspace crate") {
+            if deps.contains_key(dep)
+                || dep.starts_with("gittsu-")
+                || matches!(dep.as_str(), "gix" | "gpui" | "gpui_platform")
+            {
+                assert!(
+                    approved.contains(&dep.as_str()),
+                    "forbidden normal or build dependency {name} -> {dep}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn all_workspace_crates_inherit_workspace_lints() {
+    let root = workspace_root();
+    let crates = [
+        "gittsu-core",
+        "gittsu-git",
+        "gittsu-platform",
+        "gittsu-ui",
+        "gittsu-workspace",
+        "gittsu-app",
+    ];
+
+    for crate_name in crates {
+        let manifest_path = root.join("crates").join(crate_name).join("Cargo.toml");
+        let content = fs::read_to_string(&manifest_path).expect("failed to read crate Cargo.toml");
+
+        assert!(
+            content.contains("[lints]") && content.contains("workspace = true"),
+            "crate `{crate_name}` must inherit `[lints] workspace = true`"
+        );
+    }
+}
+
+fn rust_sources(dir: &Path) -> Vec<PathBuf> {
+    let mut sources = Vec::new();
+    for entry in fs::read_dir(dir).expect("read source directory") {
+        let entry = entry.expect("source entry");
+        let kind = entry.file_type().expect("source type");
+        let path = entry.path();
+        if kind.is_dir() {
+            sources.extend(rust_sources(&path));
+        } else if kind.is_file() && path.extension().is_some_and(|e| e == "rs") {
+            sources.push(path);
+        }
+    }
+    sources
+}
+
+#[test]
+fn scanner_visits_nested_operations_and_views() {
+    let src = workspace_root().join("crates/gittsu-workspace/src");
+    let sources = rust_sources(&src);
+    for file in [
+        "workspace/git_actions.rs",
+        "workspace/overlays.rs",
+        "workspace/main_pane.rs",
+    ] {
+        assert!(
+            sources.contains(&src.join(file)),
+            "missing nested module {file}"
+        );
+    }
+}
+
+#[test]
+fn feature_views_use_centralized_theme_tokens_without_hardcoded_hex_colors() {
+    let workspace_src = workspace_root().join("crates/gittsu-workspace/src");
+    for path in rust_sources(&workspace_src) {
+        let production_section = fs::read_to_string(&path)
+            .expect("read rs file")
+            .split_whitespace()
+            .collect::<String>();
+        assert!(
+            !production_section.contains("rgb(0x") && !production_section.contains("rgba(0x"),
+            "hardcoded hex color found in {}; use gittsu_ui::Theme tokens instead",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn subprocess_execution_stays_isolated_outside_core_ui_workspace_and_platform() {
+    let root = workspace_root();
+    for crate_name in [
+        "gittsu-core",
+        "gittsu-ui",
+        "gittsu-workspace",
+        "gittsu-platform",
+        "gittsu-app",
+    ] {
+        let src_dir = root.join("crates").join(crate_name).join("src");
+        for path in rust_sources(&src_dir) {
+            let production_section = fs::read_to_string(&path)
+                .expect("read rs file")
+                .split_whitespace()
+                .collect::<String>();
+            assert!(
+                !production_section.contains("std::process::Command")
+                    && !production_section.contains("process::Command"),
+                "subprocess execution is forbidden in `{crate_name}` ({})",
+                path.display()
+            );
+        }
+    }
+}

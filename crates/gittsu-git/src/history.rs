@@ -1,0 +1,337 @@
+//! Read-only commit history traversal and on-demand commit diff inspection via `gix`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gittsu_core::{
+    CommitDetail, CommitHistory, CommitSummary, DiffHunk, DiffLine, DiffLineKind, FileDiff,
+    GitError,
+};
+use gix::bstr::BStr;
+use gix::object::tree::diff::ChangeDetached;
+
+use crate::diff::{compute_unified_hunks, is_binary_content, read_blob_capped};
+
+/// Maximum number of commits loaded into the History list per snapshot.
+const MAX_HISTORY_COMMITS: usize = 200;
+
+/// Maximum number of files diffed inline for a single commit detail view.
+const MAX_COMMIT_DIFF_FILES: usize = 50;
+
+/// A single successful history keyed by the worktree and complete HEAD object ID.
+#[derive(Debug)]
+pub(crate) struct CachedHistory {
+    root: PathBuf,
+    head: gix::ObjectId,
+    history: CommitHistory,
+}
+
+pub(crate) fn cached_history(
+    repo: &gix::Repository,
+    root: &std::path::Path,
+    cache: &std::sync::Mutex<Option<CachedHistory>>,
+) -> CommitHistory {
+    let head = repo.head().ok().and_then(|h| h.id().map(gix::Id::detach));
+    if let Some(id) = head
+        && let Ok(guard) = cache.lock()
+        && let Some(entry) = guard.as_ref()
+        && entry.root == root
+        && entry.head == id
+    {
+        return entry.history.clone();
+    }
+    let history = match load_commit_history(repo) {
+        Ok(value) => value,
+        Err(error) => {
+            return CommitHistory::Unavailable {
+                reason: error.user_message(),
+            };
+        }
+    };
+    if let Some(head) = head
+        && history
+            .commits()
+            .first()
+            .is_some_and(|c| c.id.parse::<gix::ObjectId>().ok() == Some(head))
+        && let Ok(mut guard) = cache.lock()
+    {
+        *guard = Some(CachedHistory {
+            root: root.to_owned(),
+            head,
+            history: history.clone(),
+        });
+    }
+    history
+}
+
+/// Loads recent commit summaries reachable from `HEAD` in strictly read-only mode.
+///
+/// Unborn branches return an empty [`CommitHistory::Available`] list cleanly.
+///
+/// # Errors
+///
+/// Returns [`GitError::BackendFailure`] if traversing commits fails.
+pub fn load_commit_history(repo: &gix::Repository) -> Result<CommitHistory, GitError> {
+    let head = repo.head().map_err(|err| GitError::BackendFailure {
+        message: "Failed to read repository HEAD reference.".to_owned(),
+        detail: err.to_string(),
+    })?;
+
+    if head.is_unborn() {
+        return Ok(CommitHistory::Available(Arc::from(Vec::new())));
+    }
+
+    let Some(head_id) = head.id() else {
+        return Ok(CommitHistory::Available(Arc::from(Vec::new())));
+    };
+
+    let walk = repo
+        .rev_walk([head_id.detach()])
+        .all()
+        .map_err(|err| GitError::BackendFailure {
+            message: "Failed to initialize commit history traversal.".to_owned(),
+            detail: err.to_string(),
+        })?;
+
+    let mut commits = Vec::new();
+    for info_result in walk.take(MAX_HISTORY_COMMITS) {
+        let info = info_result.map_err(|err| GitError::BackendFailure {
+            message: "Failed while traversing commit history.".to_owned(),
+            detail: err.to_string(),
+        })?;
+
+        let commit = repo
+            .find_commit(info.id)
+            .map_err(|err| GitError::BackendFailure {
+                message: "Failed to load commit object.".to_owned(),
+                detail: err.to_string(),
+            })?;
+
+        let full_id = info.id.to_string();
+        let short_id = info.id.to_hex_with_len(7).to_string();
+
+        let message_raw = String::from_utf8_lossy(commit.message_raw_sloppy()).into_owned();
+        let (summary, body) = split_commit_message(&message_raw);
+
+        let author = commit.author().map_err(|err| GitError::BackendFailure {
+            message: "Failed to parse commit author metadata.".to_owned(),
+            detail: err.to_string(),
+        })?;
+        let author_name = String::from_utf8_lossy(author.name).into_owned();
+        let author_email = String::from_utf8_lossy(author.email).into_owned();
+        let timestamp_display = author.time().map_or_else(
+            |_| "unknown date".to_owned(),
+            |t| format_utc_timestamp(t.seconds),
+        );
+
+        commits.push(CommitSummary {
+            id: full_id,
+            short_id,
+            summary,
+            body,
+            author_name,
+            author_email,
+            timestamp_display,
+            changed_files: Arc::from(Vec::new()),
+            diff: FileDiff::Pending,
+        });
+    }
+
+    Ok(CommitHistory::Available(Arc::from(commits)))
+}
+
+/// Loads changed file paths and combined unified diff hunks for `commit_id`.
+///
+/// # Errors
+///
+/// Returns [`GitError::ObjectNotFound`] when `commit_id` is invalid or missing,
+/// or [`GitError::BackendFailure`] if tree diffing fails.
+pub fn load_commit_detail(
+    repo: &gix::Repository,
+    commit_id: &str,
+) -> Result<CommitDetail, GitError> {
+    let oid =
+        gix::ObjectId::from_hex(commit_id.as_bytes()).map_err(|_| GitError::ObjectNotFound {
+            reference: commit_id.to_owned(),
+        })?;
+
+    let commit = repo
+        .find_commit(oid)
+        .map_err(|_| GitError::ObjectNotFound {
+            reference: commit_id.to_owned(),
+        })?;
+
+    let commit_tree = commit.tree().map_err(|err| GitError::BackendFailure {
+        message: "Failed to read commit tree.".to_owned(),
+        detail: err.to_string(),
+    })?;
+
+    let parent_tree = if let Some(parent_id) = commit.parent_ids().next() {
+        let parent_commit =
+            repo.find_commit(parent_id.detach())
+                .map_err(|err| GitError::BackendFailure {
+                    message: "Failed to read parent commit.".to_owned(),
+                    detail: err.to_string(),
+                })?;
+        Some(
+            parent_commit
+                .tree()
+                .map_err(|err| GitError::BackendFailure {
+                    message: "Failed to read parent commit tree.".to_owned(),
+                    detail: err.to_string(),
+                })?,
+        )
+    } else {
+        None
+    };
+
+    let changes = repo
+        .diff_tree_to_tree(parent_tree.as_ref(), Some(&commit_tree), None)
+        .map_err(|err| GitError::BackendFailure {
+            message: "Failed to diff commit against its parent tree.".to_owned(),
+            detail: err.to_string(),
+        })?;
+
+    let mut changed_files = Vec::with_capacity(changes.len());
+    let mut hunks = Vec::new();
+    let mut line_budget = 200_000usize;
+    let mut byte_budget = 8 * 1024 * 1024usize;
+
+    for (index, change) in changes.iter().enumerate() {
+        let (path_bstr, old_id, new_id) = extract_change_blobs(change);
+        let path = crate::bstr_to_pathbuf(path_bstr)?;
+        let display_path = gittsu_core::model::format_display_path(&path);
+        changed_files.push(path);
+
+        if index >= MAX_COMMIT_DIFF_FILES || line_budget == 0 {
+            continue;
+        }
+
+        let read_side = |id| match id {
+            Some(id) => read_blob_capped(repo, id),
+            None => Ok(Some(Vec::new())),
+        };
+        let old_bytes = read_side(old_id)?;
+        let new_bytes = read_side(new_id)?;
+
+        let (Some(before), Some(after)) = (old_bytes, new_bytes) else {
+            hunks.push(placeholder_hunk(
+                &display_path,
+                "File omitted: exceeds 1 MiB inline diff limit.",
+            ));
+            continue;
+        };
+
+        if is_binary_content(&before) || is_binary_content(&after) {
+            hunks.push(placeholder_hunk(
+                &display_path,
+                "Binary file changed (inline text diff unavailable).",
+            ));
+            continue;
+        }
+
+        let size = before.len() + after.len();
+        let lines = before.iter().chain(&after).filter(|&&b| b == b'\n').count() + 2;
+        if size > byte_budget || lines > line_budget {
+            hunks.push(placeholder_hunk(
+                "commit-summary",
+                "Remaining previews omitted at the aggregate size or line limit.",
+            ));
+            line_budget = 0;
+            continue;
+        }
+        line_budget -= lines;
+        byte_budget -= size;
+        hunks.extend(compute_unified_hunks(
+            &before,
+            &after,
+            3,
+            Some(&display_path),
+        ));
+    }
+
+    if changes.len() > MAX_COMMIT_DIFF_FILES {
+        let omitted = changes.len() - MAX_COMMIT_DIFF_FILES;
+        hunks.push(placeholder_hunk(
+            "commit-summary",
+            &format!("{omitted} additional changed file(s) omitted from inline preview."),
+        ));
+    }
+
+    Ok(CommitDetail {
+        commit_id: commit_id.to_owned(),
+        changed_files: Arc::from(changed_files),
+        diff: FileDiff::unified(Arc::from(hunks)),
+    })
+}
+
+fn extract_change_blobs(
+    change: &ChangeDetached,
+) -> (&BStr, Option<gix::ObjectId>, Option<gix::ObjectId>) {
+    match change {
+        ChangeDetached::Addition { location, id, .. } => (location.as_ref(), None, Some(*id)),
+        ChangeDetached::Deletion { location, id, .. } => (location.as_ref(), Some(*id), None),
+        ChangeDetached::Modification {
+            location,
+            previous_id,
+            id,
+            ..
+        } => (location.as_ref(), Some(*previous_id), Some(*id)),
+        ChangeDetached::Rewrite {
+            location,
+            source_id,
+            id,
+            ..
+        } => (location.as_ref(), Some(*source_id), Some(*id)),
+    }
+}
+
+fn placeholder_hunk(path: &str, note: &str) -> DiffHunk {
+    DiffHunk {
+        header: format!("@@ {path} @@"),
+        lines: Arc::from(vec![DiffLine {
+            kind: DiffLineKind::Context,
+            old_line: None,
+            new_line: None,
+            content: note.to_owned(),
+        }]),
+    }
+}
+
+fn split_commit_message(raw: &str) -> (String, Option<String>) {
+    let trimmed = raw.trim();
+    match trimmed.split_once('\n') {
+        Some((first, rest)) => {
+            let body = rest.trim();
+            let body_opt = if body.is_empty() {
+                None
+            } else {
+                Some(body.to_owned())
+            };
+            (first.trim().to_owned(), body_opt)
+        }
+        None => (trimmed.to_owned(), None),
+    }
+}
+
+/// Formats a Unix timestamp in seconds as `YYYY-MM-DD HH:MM UTC` without external date crates.
+fn format_utc_timestamp(unix_seconds: i64) -> String {
+    let days = unix_seconds.div_euclid(86_400);
+    let secs_of_day = unix_seconds.rem_euclid(86_400);
+    let hours = secs_of_day / 3_600;
+    let minutes = (secs_of_day % 3_600) / 60;
+
+    // Howard Hinnant's civil-from-days algorithm (Gregorian calendar).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+
+    format!("{year:04}-{month:02}-{day:02} {hours:02}:{minutes:02} UTC")
+}
