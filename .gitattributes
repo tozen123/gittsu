@@ -1,0 +1,5 @@
+# Match .editorconfig and rustfmt on every platform.
+* text=auto eol=lf
+
+*.ico binary -eol
+*.png binary -eol
