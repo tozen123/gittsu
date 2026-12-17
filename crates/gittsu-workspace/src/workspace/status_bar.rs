@@ -85,6 +85,9 @@ impl WorkspaceView {
             }
             return format!("{}…", op.label);
         }
+        if self.state.load_state().error().is_some() {
+            return "Repository load failed".to_owned();
+        }
         if self.state.load_state().is_loading() {
             return "Refreshing repository…".to_owned();
         }
@@ -173,7 +176,10 @@ impl WorkspaceView {
 
         let snapshot = self.state.snapshot();
         let branch_label = snapshot.map_or_else(
-            || "No repository".to_owned(),
+            || {
+                self.active_repository()
+                    .map_or_else(|| "No repository".to_owned(), |repo| repo.name.clone())
+            },
             |snap| snap.branch.display_name(),
         );
         let ahead_behind =
@@ -237,14 +243,19 @@ impl WorkspaceView {
         let colors = self.theme.colors;
         let activity_text = self.status_bar_message();
         let is_busy = self.operation.is_some() || self.state.load_state().is_loading();
-        let activity_icon = if is_busy {
+        let failed = self.operation.is_none() && self.state.load_state().error().is_some();
+        let activity_icon = if failed {
+            Icon::CircleAlert
+        } else if is_busy {
             Icon::RefreshCw
         } else if self.last_activity.is_some() {
             Icon::CircleCheck
         } else {
             Icon::Info
         };
-        let activity_color = if is_busy {
+        let activity_color = if failed {
+            colors.danger
+        } else if is_busy {
             colors.accent_text
         } else {
             colors.text_secondary

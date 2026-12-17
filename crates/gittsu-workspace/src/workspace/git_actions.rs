@@ -1067,6 +1067,15 @@ impl WorkspaceView {
                     Ok(path) => {
                         view.dismiss_dialog(cx);
                         view.open_repository_path(path, cx);
+                        if let Some(id) = view.active_repo_id.clone() {
+                            view.record_activity(
+                                &id,
+                                super::status_bar::activity_verb_for_operation(
+                                    OperationKind::Clone,
+                                ),
+                                cx,
+                            );
+                        }
                         view.notice = Some(NoticeState::success(format!("Cloned {name}")));
                     }
                     Err(error) => {

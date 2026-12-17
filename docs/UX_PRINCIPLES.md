@@ -25,3 +25,7 @@ Keep the repository, branch, selected side and intended action visible together.
 | Escape | Dismiss a dialog or menu, or clear selection |
 
 See [design system](DESIGN_SYSTEM.md) for component states, spacing, typography and theme tokens.
+
+## Bottom status bar
+
+Prioritize the running command, load failure, refresh, latest successful activity, then ready or no repository. A failure takes precedence over previous success. Keep completed activity with the originating repository and record a successful clone against the destination. A command's automatic refresh preserves its verb. The diff toggle and Ctrl+Shift+D switch the same mode in Changes and History.

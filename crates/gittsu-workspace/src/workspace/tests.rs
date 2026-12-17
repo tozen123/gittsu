@@ -313,6 +313,7 @@ fn repository_switching_and_failure_states_transition_cleanly(cx: &mut TestAppCo
     cx.read(|cx| {
         let ws = view.read(cx);
         assert_eq!(ws.active_repo_id(), Some(&broken_repo_id));
+        assert_eq!(ws.status_bar_message(), "Repository load failed");
         assert!(matches!(ws.state().load_state(), LoadState::Failed(_)));
         assert!(ws.state().snapshot().is_none());
     });
@@ -1150,6 +1151,10 @@ fn clone_dialog_derives_destination_clones_and_opens_the_repository(cx: &mut Tes
         let ws = view.read(cx);
         assert!(ws.dialog.is_none());
         assert_eq!(
+            ws.last_activity.as_ref().map(|a| a.verb.as_ref()),
+            Some("Cloned")
+        );
+        assert_eq!(
             ws.active_repository().map(|repo| repo.path.clone()),
             Some(expected)
         );
@@ -1574,4 +1579,29 @@ fn capped_wide_history_keeps_a_clickable_viewport_and_reuses_geometry(cx: &mut T
     view.update(cx, WorkspaceView::refresh);
     cx.run_until_parked();
     cx.read(|cx| assert!(Arc::ptr_eq(&before, &view.read(cx).cached_commit_graph)));
+}
+
+#[gpui::test]
+fn failed_refresh_overrides_previous_activity_until_recovery(cx: &mut TestAppContext) {
+    let (view, _, cx) =
+        workspace_with_operations(cx, MockGitBackend::standard(), WorkspaceServices::default());
+    view.update(cx, |ws, cx| {
+        let id = ws.active_repo_id.clone().expect("repository");
+        ws.record_activity(&id, "Fetched", cx);
+        ws.refresh(cx);
+        ws.apply_background_result(
+            &id,
+            ws.request_generation(),
+            Err(GitError::BackendFailure {
+                message: "refresh failed".into(),
+                detail: String::new(),
+            }),
+            cx,
+        );
+        assert_eq!(ws.status_bar_message(), "Repository load failed");
+        assert!(ws.state.snapshot().is_none());
+        ws.refresh(cx);
+    });
+    cx.run_until_parked();
+    cx.read(|cx| assert_eq!(view.read(cx).status_bar_message(), "Refreshed just now"));
 }
