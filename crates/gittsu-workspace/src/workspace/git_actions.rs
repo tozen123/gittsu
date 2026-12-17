@@ -66,7 +66,7 @@ pub(super) struct RunningOperation {
     pub(super) progress: Option<OperationProgress>,
 }
 
-/// Outcome banner shown under the toolbar.
+/// Repository-scoped outcome shown in the status bar.
 pub(super) struct NoticeState {
     pub(super) tone: NoticeTone,
     pub(super) title: SharedString,
@@ -397,7 +397,10 @@ impl WorkspaceView {
             Ok(()) => {
                 self.record_activity(
                     repo_id,
-                    super::status_bar::activity_verb_for_operation(kind),
+                    success.as_ref().map_or_else(
+                        || super::status_bar::activity_verb_for_operation(kind).into(),
+                        |notice| notice.title.clone(),
+                    ),
                     cx,
                 );
                 success
@@ -457,7 +460,7 @@ impl WorkspaceView {
         }
     }
 
-    /// Dismisses the notice banner.
+    /// Dismisses the status message and its details.
     pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
         if self.notice.take().is_some() {
             cx.notify();
@@ -1069,13 +1072,7 @@ impl WorkspaceView {
                         view.dismiss_dialog(cx);
                         view.open_repository_path(path, cx);
                         if let Some(id) = view.active_repo_id.clone() {
-                            view.record_activity(
-                                &id,
-                                super::status_bar::activity_verb_for_operation(
-                                    OperationKind::Clone,
-                                ),
-                                cx,
-                            );
+                            view.record_activity(&id, format!("Cloned {name}"), cx);
                         }
                         view.notice = Some(NoticeState::success(format!("Cloned {name}")));
                     }

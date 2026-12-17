@@ -79,19 +79,19 @@ impl WorkspaceView {
         }
     }
 
-    fn render_sync_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn running_sync_section(&self) -> Option<ToolbarSection> {
         let theme = self.theme;
-        if let Some(operation) = self
+        let operation = self
             .operation
             .as_ref()
-            .filter(|operation| operation.kind != OperationKind::Clone)
-        {
-            let icon = match operation.kind {
-                OperationKind::Pull => Icon::ArrowDown,
-                OperationKind::Push => Icon::ArrowUp,
-                _ => Icon::RefreshCw,
-            };
-            return ToolbarSection::new(
+            .filter(|operation| operation.kind != OperationKind::Clone)?;
+        let icon = match operation.kind {
+            OperationKind::Pull => Icon::ArrowDown,
+            OperationKind::Push => Icon::ArrowUp,
+            _ => Icon::RefreshCw,
+        };
+        Some(
+            ToolbarSection::new(
                 "toolbar-sync-action",
                 icon,
                 if operation.kind.is_remote() {
@@ -104,13 +104,31 @@ impl WorkspaceView {
             )
             .width(ControlMetrics::TOOLBAR_SECTION_WIDTH)
             .active(true)
-            .focus_handle(self.sync_focus_handle.clone());
-        }
+            .focus_handle(self.sync_focus_handle.clone()),
+        )
+    }
 
+    fn render_sync_section(&self, cx: &mut Context<Self>) -> ToolbarSection {
+        let theme = self.theme;
+        if let Some(section) = self.running_sync_section() {
+            return section;
+        }
+        let mut count = None;
         let (icon, title, caption, blocker): (Icon, SharedString, SharedString, Option<&str>) =
             match self.state.snapshot() {
                 Some(snap) => {
                     let action = snap.branch.sync_action();
+                    if snap.branch.tracking == gittsu_core::Tracking::Known {
+                        count = match &action {
+                            SyncAction::Push { .. } => snap
+                                .branch
+                                .push_target
+                                .as_ref()
+                                .and_then(|target| target.outgoing),
+                            SyncAction::Pull { behind, .. } => Some(*behind),
+                            _ => None,
+                        };
+                    }
                     let icon = match action {
                         SyncAction::PublishRepository | SyncAction::PublishBranch => Icon::Upload,
                         SyncAction::Pull { .. } => Icon::ArrowDown,
@@ -165,6 +183,7 @@ impl WorkspaceView {
             };
 
         let section = ToolbarSection::new("toolbar-sync-action", icon, caption, title, theme)
+            .count(count)
             .width(ControlMetrics::TOOLBAR_SECTION_WIDTH)
             .focus_handle(self.sync_focus_handle.clone())
             .disabled(blocker.is_some())

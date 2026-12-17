@@ -6,7 +6,7 @@ Keep the repository, branch, selected side and intended action visible together.
 
 - Show real repository data. Distinguish a failed read, an empty history, unknown tracking and a clean checkout. Keep browsing available during refresh and explain why writes are waiting.
 - Show independent staged and unstaged status. Pair status icons such as plus and minus with accessible names. Preserve selection when toggling a checkbox.
-- Require a reviewable list for discard and invalidate it when the target changes. Indicate progress, partial completion, cancellation requests and recovery. A success notice belongs to the repository that initiated the action.
+- Require a reviewable list for discard and invalidate it when the target changes. Indicate progress, partial completion, cancellation requests and recovery. Keep operation results with the repository that initiated the action.
 - Keep each repository's draft during switches. Avoid losing text typed while an earlier commit completes. Make the fetch upstream and push destination distinguishable.
 - Maintain visible focus and a predictable tab order. Modal dialogs capture navigation and restore focus on dismissal. Test with a screen reader on a desktop.
 
@@ -27,6 +27,8 @@ Keep the repository, branch, selected side and intended action visible together.
 
 See [design system](DESIGN_SYSTEM.md) for component states, spacing, typography and theme tokens.
 
-## Bottom status bar
+## Compact workspace
 
-Prioritize the running command, load failure, refresh, latest successful activity, then ready or no repository. A failure takes precedence over previous success. Keep completed activity with the originating repository and record a successful clone against the destination. A command's automatic refresh preserves its verb. The diff toggle and Ctrl+Shift+D switch the same mode in Changes and History.
+Keep the toolbar directly above Changes and History. Reserve the bottom bar for branch and working-tree status, progress and repository-specific results. Show failures before previous success and provide Details and Dismiss for errors and cancellations. Expanding details must preserve the viewport. Keep the status bar free of diff controls.
+
+Use the shared 10 px captions, 11 px controls and 12 px body scale. Keep primary actions readable at the minimum sidebar width. Preserve the full branch name for accessibility and truncate the visible suffix before it can wrap. The sync count measures commits, independently of uncommitted files. Prefer Fetch on an up-to-date tracked branch. Default to unified diffs. Keep the Unified/Split control in both file and commit diff headers and support keyboard switching.

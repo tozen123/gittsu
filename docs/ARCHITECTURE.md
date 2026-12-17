@@ -34,7 +34,7 @@ The composition root constructs `Arc<dyn GitBackend>` for reads and an optional 
 | Owner | Data and decisions | Lifetime |
 | --- | --- | --- |
 | `gittsu-core::RepositoryState` | Accepted snapshot, selected indices, derived counts and load status | One active snapshot, retained while refreshing the same repository |
-| `workspace/session.rs` | Draft text and its revision pair, notices, completed activity, dialog focus and invalidation | Per repository within this window. Drafts are memory-only |
+| `workspace/session.rs` | Draft text and its revision pair, operation results, dialog focus and invalidation | Per repository within this window. Drafts are memory-only |
 | `workspace/loading.rs` | Discovery, snapshot requests, lazy file and commit details, recent-record scheduling | Request generation and repository ID. Detail loads also follow selection and side |
 | `workspace/git_actions.rs` | Review requests, branch loading, one active write, progress, cancellation and outcomes | Dialog, branch or operation generation plus the captured target |
 | `workspace.rs` and the pane modules | Keyboard routing, navigation, layout and delegated rendering in `toolbar`, `sidebar`, `changes`, `history`, `main_pane`, `status_bar` and `overlays` | One window |
@@ -75,7 +75,7 @@ A reviewed hunk uses a content digest and Git's index lock. Discard rechecks the
 - `workspace/sidebar.rs` owns the available space and tab switch. `changes.rs` owns file rows and the commit panel. `history.rs` owns the history viewport, graph presentation and badges. Both virtual lists need a definite viewport after headers and notices take their share.
 - `gittsu-git` orders visible commits and supplies partial-history reasons. The snapshot worker builds the pure core graph, reusing it only for the same repository and shared history allocation. Publish the snapshot and geometry together after checking identity and generation.
 - `diff_viewer/unified.rs` indexes hunk starts. `diff_viewer/split.rs` indexes contiguous context and edit ranges. The workspace starts split preparation on demand, outside render. Accept it only for the same repository, diff generation and shared hunk allocation. Reuse the result across mode toggles and invalidate it when the source changes.
-- `status_bar.rs` projects state and schedules relative time updates from activity events. A repository load failure overrides old activity. Session changes save and restore activity independently of the operation currently running.
+- `toolbar.rs` displays the snapshot sync action, measured count and in-flight progress. `status_bar.rs` owns repository activity, relative timestamps and expandable operation feedback. Session changes preserve results per repository. `main_pane.rs` owns both diff layout controls.
 
 ## Resource boundaries
 

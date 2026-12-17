@@ -346,9 +346,21 @@ fn modal_focus_cycles_and_restores_the_originating_control(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn status_bar_reports_fetch_activity_preserves_per_repo_and_toggles_diff_mode(
-    cx: &mut TestAppContext,
-) {
+fn sync_fetches_without_a_badge_when_the_upstream_matches(cx: &mut TestAppContext) {
+    let backend = MockGitBackend::standard();
+    let clean = backend.repositories()[1].id.clone();
+    let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    view.update(cx, |ws, cx| ws.select_repository(clean, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toolbar-sync-action-count").is_none());
+    assert!(cx.debug_bounds("status-bar-diff-mode").is_none());
+    click(cx, "toolbar-sync-action");
+    assert_eq!(ops.calls(), vec![MockOperationCall::Fetch]);
+    assert!(cx.debug_bounds("operation-notice").is_none());
+}
+
+#[gpui::test]
+fn status_bar_preserves_fetch_activity_per_repository(cx: &mut TestAppContext) {
     let backend = MockGitBackend::standard();
     let first_id = backend.repositories()[0].id.clone();
     let second_id = backend.repositories()[1].id.clone();
@@ -380,8 +392,7 @@ fn status_bar_reports_fetch_activity_preserves_per_repo_and_toggles_diff_mode(
         assert_eq!(view.read(cx).status_bar_message(), "Fetched just now");
     });
 
-    click(cx, "status-bar-diff-mode");
-    cx.read(|cx| {
-        assert_eq!(view.read(cx).diff_view_mode(), DiffViewMode::Split);
-    });
+    let bar = cx.debug_bounds("workspace-status-bar").expect("status bar");
+    assert_eq!(bar.size.height, px(ControlMetrics::STATUS_BAR_HEIGHT));
+    assert!(cx.debug_bounds("status-bar-diff-mode").is_none());
 }

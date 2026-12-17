@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use gittsu_core::{BranchState, Tracking};
-use gittsu_ui::{ControlMetrics, Icon, Spacing};
+use gittsu_ui::{Button, ButtonVariant, ControlMetrics, Icon, NoticeTone, Spacing};
 use gpui::{Context, IntoElement, SharedString, div, prelude::*, px};
 
 use super::{OperationKind, WorkspaceView};
@@ -87,6 +87,13 @@ impl WorkspaceView {
         }
         if self.state.load_state().error().is_some() {
             return "Repository load failed".to_owned();
+        }
+        if let Some(notice) = self
+            .notice
+            .as_ref()
+            .filter(|n| n.tone != NoticeTone::Success)
+        {
+            return notice.title.to_string();
         }
         if self.state.load_state().is_loading() {
             return "Refreshing repository…".to_owned();
@@ -199,6 +206,7 @@ impl WorkspaceView {
 
         div()
             .id("workspace-status-bar")
+            .debug_selector(|| "workspace-status-bar".to_owned())
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -226,7 +234,8 @@ impl WorkspaceView {
                             .gap(px(Spacing::XS))
                             .text_color(colors.text_primary)
                             .child(Icon::GitBranch.element(12.0, colors.text_secondary))
-                            .child(branch_label),
+                            .min_w_0()
+                            .child(div().min_w_0().truncate().child(branch_label)),
                     )
                     .when_some(ahead_behind, |el, sync_counts| {
                         el.child(div().text_color(colors.accent_text).child(sync_counts))
@@ -243,12 +252,18 @@ impl WorkspaceView {
         let colors = self.theme.colors;
         let activity_text = self.status_bar_message();
         let is_busy = self.operation.is_some() || self.state.load_state().is_loading();
-        let failed = self.operation.is_none() && self.state.load_state().error().is_some();
+        let feedback = self
+            .notice
+            .as_ref()
+            .filter(|notice| notice.tone != NoticeTone::Success);
+        let failed = self.operation.is_none()
+            && (self.state.load_state().error().is_some()
+                || feedback.is_some_and(|notice| notice.tone == NoticeTone::Error));
         let activity_icon = if failed {
             Icon::CircleAlert
         } else if is_busy {
             Icon::RefreshCw
-        } else if self.last_activity.is_some() {
+        } else if feedback.is_none() && self.last_activity.is_some() {
             Icon::CircleCheck
         } else {
             Icon::Info
@@ -260,23 +275,46 @@ impl WorkspaceView {
         } else {
             colors.text_secondary
         };
-        let diff_mode = self.diff_view_mode;
 
         div()
             .flex()
             .items_center()
-            .flex_shrink_0()
-            .gap(px(Spacing::MD))
+            .min_w_0()
+            .gap(px(Spacing::SM))
             .child(
                 div()
                     .id("status-bar-activity")
+                    .debug_selector(|| "status-bar-activity".to_owned())
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(px(Spacing::XS))
                     .text_color(activity_color)
                     .child(activity_icon.element(12.0, activity_color))
-                    .child(activity_text),
+                    .child(div().min_w_0().truncate().child(activity_text)),
             )
+            .when_some(feedback, |el, notice| {
+                el.child(
+                    Button::new(
+                        "notice-toggle-details",
+                        if notice.show_detail {
+                            "Hide details"
+                        } else {
+                            "Details"
+                        },
+                        self.theme,
+                    )
+                    .compact()
+                    .variant(ButtonVariant::Subtle)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_notice_detail(cx))),
+                )
+                .child(
+                    Button::new("notice-dismiss", "Dismiss", self.theme)
+                        .compact()
+                        .variant(ButtonVariant::Subtle)
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_notice(cx))),
+                )
+            })
             .when(self.services.git_operations.is_none(), |el| {
                 el.child(
                     div()
@@ -288,20 +326,41 @@ impl WorkspaceView {
                         .child("Read-only"),
                 )
             })
-            .child(
-                div()
-                    .id("status-bar-diff-mode")
-                    .debug_selector(|| "status-bar-diff-mode".to_owned())
-                    .px(px(Spacing::XS))
-                    .rounded(px(ControlMetrics::RADIUS_SM))
-                    .text_color(colors.text_muted)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(colors.surface_hover).text_color(colors.text_primary))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_diff_view_mode(cx);
-                    }))
-                    .child(format!("Diff: {}", diff_mode.label())),
-            )
+    }
+
+    pub(super) fn render_status_details(&self) -> Option<impl IntoElement> {
+        let notice = self.notice.as_ref().filter(|notice| notice.show_detail)?;
+        let colors = self.theme.colors;
+        Some(
+            div()
+                .id("status-details")
+                .debug_selector(|| "status-details".to_owned())
+                .absolute()
+                .bottom(px(ControlMetrics::STATUS_BAR_HEIGHT))
+                .right(px(Spacing::SM))
+                .w(px(420.0))
+                .max_w_full()
+                .max_h(px(180.0))
+                .overflow_y_scroll()
+                .occlude()
+                .p(px(Spacing::MD))
+                .bg(colors.surface_elevated)
+                .border_1()
+                .border_color(colors.border)
+                .text_size(px(self.theme.typography.secondary))
+                .child(notice.title.clone())
+                .when_some(notice.message.clone(), |el, message| {
+                    el.child(div().mt(px(Spacing::SM)).child(message))
+                })
+                .when_some(notice.detail.clone(), |el, detail| {
+                    el.child(
+                        div()
+                            .mt(px(Spacing::SM))
+                            .text_color(colors.text_secondary)
+                            .child(detail),
+                    )
+                }),
+        )
     }
 }
 

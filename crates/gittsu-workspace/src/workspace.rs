@@ -647,7 +647,6 @@ impl Render for WorkspaceView {
             .text_color(colors.text_primary)
             .font_family(self.theme.typography.font_family)
             .child(self.render_toolbar(cx))
-            .children(self.render_notice(cx))
             .child(
                 div()
                     .flex_1()
@@ -668,6 +667,7 @@ impl Render for WorkspaceView {
             )
             .child(self.render_status_bar(cx))
             .child(self.render_sidebar_resize_handle(cx))
+            .children(self.render_status_details())
             .when_some(self.open_menu, |this, menu| {
                 this.child(Self::render_menu_backdrop(cx))
                     .child(match menu {

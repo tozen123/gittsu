@@ -295,3 +295,28 @@ fn switching_repository_invalidates_pending_split_projection(cx: &mut TestAppCon
         ));
     });
 }
+
+#[gpui::test]
+fn long_branch_fits_the_narrow_commit_button(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snapshot = backend
+        .load_snapshot(&backend.repositories()[0])
+        .expect("fixture");
+    snapshot.branch =
+        BranchInfo::named("feature/very-long-navigation-branch-".repeat(5), None, 0, 0);
+    backend.insert_snapshot(snapshot);
+    let (view, _, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    view.update(cx, |ws, cx| {
+        ws.sidebar_width = ControlMetrics::SIDEBAR_MIN_WIDTH;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let button = cx.debug_bounds("commit-submit").expect("commit button");
+    let label = cx
+        .debug_bounds("commit-submit-label")
+        .expect("commit label");
+    assert!(button.size.width <= px(ControlMetrics::SIDEBAR_MIN_WIDTH));
+    assert!(label.size.width > px(60.0));
+    assert!(label.right() < button.right());
+    assert!(label.size.height < button.size.height);
+}

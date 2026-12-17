@@ -11,20 +11,20 @@ gittsu has a calm, warm, high-clarity native desktop look:
 - **One Font Everywhere:** Every component (toolbar, sidebar rows, buttons, badges, commit panel) and the diff viewer render with the same monospaced family. See [Typography](#typography-typography).
 - **Tonal Hierarchy over Heavy Borders:** Panes and controls are separated mainly by subtle warm tonal shifts and low-contrast `1px` hairlines, not heavy outlines or drop shadows.
 - **Code-Tool Clarity:** Uncluttered toolbars, scannable file and commit rows, muted semantic Git badges, and crisp unified diffs.
-- **Compact Native Density:** Consistent control heights (`52px` two-line toolbar, `28px` buttons, `34px` file rows, `24px` commit rows, `22px` diff rows), no decorative chrome, and SVG icons only (never emoji or Unicode glyphs).
+- **Compact Native Density:** Consistent control heights (`46px` two-line toolbar, `28px` buttons, `34px` file rows, `24px` commit rows, `22px` diff rows), no decorative chrome, and SVG icons only (never emoji or Unicode glyphs).
 
 ## Application Header
 
 The header follows the familiar desktop Git client layout: full-height, two-line sections separated by `1px` dividers, sitting on the darkest `background` surface.
 
-| Section | Width | Caption (muted, `11px`) | Title (semibold, `13px`) | Behavior |
+| Section | Width | Caption (muted, `10px`) | Title (semibold, `12px`) | Behavior |
 | --- | --- | --- | --- | --- |
 | Repository selector | Current sidebar width (default `310px`); follows the sidebar when it is resized | `Current repository` | Repository name | Dropdown caret; opens the recent-repository popover anchored directly beneath it |
-| Branch selector | `TOOLBAR_SECTION_WIDTH` (`240px`) | `Current branch` | Branch / unborn / detached label | Dropdown caret; opens the branch menu (local and remote branches, `New Branch…`) |
-| Sync call to action | `TOOLBAR_SECTION_WIDTH` (`240px`) | Context description (for example `Check for remote changes`, `2 commits ahead`), or the live progress phase and percent while running | `Publish branch`, `Fetch origin`, `Pull origin`, or `Push origin` | Derived from `BranchInfo::sync_action()`; runs the operation. While any operation runs it shows progress and a cancel button appears |
+| Branch selector | `TOOLBAR_SECTION_WIDTH` (`210px`) | `Current branch` | Branch / unborn / detached label | Dropdown caret; opens the branch menu (local and remote branches, `New Branch…`) |
+| Sync call to action | `TOOLBAR_SECTION_WIDTH` (`210px`) | Context description (for example `Check for remote changes`, `2 commits ahead`), or the live progress phase and percent while running | `Publish branch`, `Fetch origin`, `Pull origin`, or `Push origin` | Derived from `BranchInfo::sync_action()`; runs the operation. While any operation runs it shows progress and a cancel button appears |
 | Utilities (right) | content | - | - | Refresh progress text, `READ-ONLY` badge (only when Git is unavailable), cancel button (while running), refresh button, and the hamburger (`Menu`) button |
 
-All sections use the shared `ToolbarSection` component. The open section is highlighted with the `surface` tone and a `2px` accent bar along its bottom edge. Sync actions follow the usual flow: **publish** when nothing tracks the branch, **pull** when behind (pull wins when the branch has diverged), **push** when only ahead, otherwise **fetch**.
+All sections use the shared `ToolbarSection` component. The open section is highlighted with the `surface` tone and a `2px` accent bar along its bottom edge. Sync actions follow the usual flow: **publish** when nothing tracks the branch, **pull** when behind (pull wins when the branch has diverged), **push** when only ahead, otherwise **fetch**. Show a compact count pill for measured outgoing or incoming commits. The action icon gives the direction. Omit the pill for zero, unknown or capped counts. Keep file staging independent from commit divergence.
 
 ### Application menu (hamburger)
 
@@ -45,8 +45,8 @@ A live update uses the existing refresh state. Keep the previous list visible wh
 
 - **Changes list:** each row has a `Checkbox` (checked = fully staged, indeterminate = partially staged); the list header has a tri-state "all files" checkbox and a `Discard all…` action. Clicking the checkbox never changes the selected file.
 - **Diff header actions:** `Stage file` / `Unstage file`, `Discard…` (danger), and an `Unstaged | Staged` segmented toggle when the file has both sides. Each hunk header carries a compact `Stage hunk` / `Unstage hunk` button for modified files.
-- **Commit panel:** single-line summary (required) and three-row description `TextInput`s plus a primary `Commit to <branch>` button (`Ctrl+Enter`). The button explains why it is disabled, including conflicts, empty drafts and refreshes. Each repository has its own in-memory draft.
-- **Notices:** a `Notice` bar under the header reports the outcome of each operation (`Success`, `Error`, `Info` tones), with expandable technical details for errors and a dismiss button.
+- **Commit panel:** single-line summary (required) and three-row description `TextInput`s plus a primary `Commit to <branch>` button (`Ctrl+Enter`). Keep the icon and one semibold line centered. Ellipsize the branch within the available width and retain the full accessible name. A disabled primary action keeps a subdued accent fill. The button explains why it is disabled, including conflicts, empty drafts and refreshes. Each repository has its own in-memory draft.
+- **Bottom status bar:** reserve 24 px for branch, tracking, working-tree counts and operation activity. Show progress, completed actions with elapsed time, cancellation and errors here. Details opens a scrollable panel above the bar. Dismiss clears the message. Keep the area beneath the toolbar free of notification banners.
 - **Dialogs:** `Dialog` is a centered panel over an `overlay` scrim. Used for discard confirmation (lists the files, danger confirm button), new branch (validated name), and clone (URL, destination folder with a picker, progress, cancel). `Escape` or clicking the scrim dismisses, except while a clone runs. Keep Tab and Shift+Tab inside the dialog and restore focus on dismissal. Block unrelated workspace shortcuts. Show the complete scrollable discard list and enable confirmation only after review succeeds.
 - Checkboxes expose checked, mixed and unchecked states. Disabled checkboxes skip keyboard activation. Use Space on a focused checkbox to toggle it.
 - Keep branch choices virtualized. Show the remote prefix for tracking branches. For a push, show the resolved remote and destination branch. Label unknown and capped tracking without presenting zero as an exact count.
@@ -156,10 +156,11 @@ How it is resolved and applied:
 
 Hierarchy comes from size and weight alone:
 
-- **Application Title:** `14px` semibold
-- **Section Heading / Toolbar Title / Body:** `13px` (semibold for headings and titles)
-- **Secondary Text / Button Text / Code:** `12px`
-- **Caption / Badge / Toolbar Caption / Diff Line Numbers:** `11px`
+- **Application Title:** `13px` semibold
+- **Section Heading / Toolbar Title / Body:** `12px` (semibold for headings and titles)
+- **Secondary Text / Button Text / Diff Line Numbers:** `11px`
+- **Code:** `12px`
+- **Caption / Badge / Toolbar Caption:** `10px`
 
 ## Reusable Components (`gittsu-ui`)
 
@@ -207,7 +208,7 @@ Compact mode limits the graph to 40% of the sidebar and clips between lanes. A c
 
 ## Split diff
 
-Changes and History share the mode selected in the diff header or status bar. Unified is the default. Split aligns paired changes, leaves a blank cell on the shorter side and shows context on both sides. Keep hunk actions on the same hunk in either layout. Show a preparation state until the selected split index is ready.
+Changes and History share the mode selected in either diff header or with `Ctrl+Shift+D` (`Cmd+Shift+D` on macOS). Unified is the default. Split aligns paired changes, leaves a blank cell on the shorter side and shows context on both sides. Keep hunk actions on the same hunk in either layout. Show a preparation state until the selected split index is ready.
 
 ## Status and graph feedback
 

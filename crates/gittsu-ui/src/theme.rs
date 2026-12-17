@@ -225,12 +225,12 @@ impl Typography {
     pub const fn standard() -> Self {
         Self {
             font_family: Self::DEFAULT_FONT_FAMILY,
-            app_title: 14.0,
-            section_heading: 13.0,
-            body: 13.0,
-            secondary: 12.0,
-            caption: 11.0,
-            button: 12.0,
+            app_title: 13.0,
+            section_heading: 12.0,
+            body: 12.0,
+            secondary: 11.0,
+            caption: 10.0,
+            button: 11.0,
             code: 12.0,
             diff_line_number: 11.0,
         }
@@ -287,11 +287,11 @@ pub struct ControlMetrics;
 
 impl ControlMetrics {
     /// Height of the top application toolbar (two-line repository/branch/sync sections).
-    pub const TOOLBAR_HEIGHT: f32 = 52.0;
-    /// Height of the compact bottom status bar.
+    pub const TOOLBAR_HEIGHT: f32 = 46.0;
+    /// Height reserved for repository and operation status.
     pub const STATUS_BAR_HEIGHT: f32 = 24.0;
     /// Width of the branch and sync sections in the toolbar.
-    pub const TOOLBAR_SECTION_WIDTH: f32 = 240.0;
+    pub const TOOLBAR_SECTION_WIDTH: f32 = 210.0;
     /// Default width of the left Changes/History sidebar (the user can drag to resize).
     pub const SIDEBAR_WIDTH: f32 = 310.0;
     /// Narrowest the sidebar can be dragged.

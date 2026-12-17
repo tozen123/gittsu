@@ -202,7 +202,7 @@ fn read_branch_info(repo: &gix::Repository) -> Result<BranchInfo, GitError> {
     let name = referent.shorten().to_string();
     let head_id = head.id().map(gix::Id::detach);
     let (upstream, ahead, behind, tracking) = read_upstream(repo, referent, head_id);
-    let target = push_target(repo, &name, upstream.as_deref(), head_id);
+    let target = push_target(repo, &name, upstream.as_deref(), head_id, ahead, behind);
     let mut info = BranchInfo::named(name, upstream, ahead, behind);
     info.tracking = tracking;
     info.push_target = target;
@@ -214,6 +214,8 @@ fn push_target(
     branch: &str,
     upstream: Option<&str>,
     head: Option<gix::ObjectId>,
+    ahead: u32,
+    behind: u32,
 ) -> Option<PushTarget> {
     use gix::remote::Direction::Push;
     use sha2::{Digest, Sha256};
@@ -247,7 +249,21 @@ fn push_target(
     hash.update(head?.as_slice());
     hash.update(url.to_bstring().as_slice());
     hash.update(policy.as_bytes());
+    // A fork can already contain HEAD while the pull upstream is still behind.
+    // Reuse the upstream walk in the common single-remote case.
+    let outgoing = if ahead > 0 && behind == 0 && dest != Some(target) {
+        let tracking = format!("refs/remotes/{name}/{target}");
+        repo.try_find_reference(tracking.as_str())
+            .ok()
+            .flatten()
+            .and_then(|mut reference| reference.peel_to_id().ok().map(gix::Id::detach))
+            .and_then(|tip| count_exclusive_commits(repo, head?, tip))
+            .filter(|count| usize::try_from(*count).is_ok_and(|n| n <= MAX_SYNC_COUNT))
+    } else {
+        Some(ahead)
+    };
     Some(PushTarget {
+        outgoing,
         remote: name.to_owned(),
         branch: target.to_owned(),
         fingerprint: hash.finalize().into(),

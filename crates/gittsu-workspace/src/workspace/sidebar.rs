@@ -13,7 +13,7 @@ impl WorkspaceView {
             .aria_label("Resize sidebar")
             .absolute()
             .top(px(ControlMetrics::TOOLBAR_HEIGHT))
-            .bottom_0()
+            .bottom(px(ControlMetrics::STATUS_BAR_HEIGHT))
             .left(px(self.sidebar_width - SIDEBAR_HANDLE_WIDTH / 2.0))
             .w(px(SIDEBAR_HANDLE_WIDTH))
             .cursor_col_resize()

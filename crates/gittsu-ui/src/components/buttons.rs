@@ -31,6 +31,52 @@ pub struct Button {
 }
 
 impl Button {
+    fn palette(&self) -> (gpui::Hsla, gpui::Hsla, gpui::Hsla, gpui::Hsla) {
+        let colors = self.theme.colors;
+        if self.disabled && self.variant == ButtonVariant::Primary {
+            (
+                colors.accent.opacity(0.16),
+                colors.accent.opacity(0.16),
+                colors.accent.opacity(0.28),
+                colors.accent_text,
+            )
+        } else if self.disabled {
+            (
+                colors.surface_elevated,
+                colors.surface_elevated,
+                colors.border_subtle,
+                colors.text_muted,
+            )
+        } else {
+            match self.variant {
+                ButtonVariant::Primary => (
+                    colors.accent,
+                    colors.accent_hover,
+                    colors.accent,
+                    colors.accent_foreground,
+                ),
+                ButtonVariant::Secondary => (
+                    colors.surface_elevated,
+                    colors.surface_hover,
+                    colors.border,
+                    colors.text_primary,
+                ),
+                ButtonVariant::Subtle => (
+                    colors.surface,
+                    colors.surface_hover,
+                    colors.border_subtle,
+                    colors.text_secondary,
+                ),
+                ButtonVariant::Danger => (
+                    colors.danger,
+                    colors.danger.opacity(0.85),
+                    colors.danger,
+                    colors.badge_foreground,
+                ),
+            }
+        }
+    }
+
     /// Creates a new button with `id`, visible `label`, and `theme`.
     #[must_use]
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: Theme) -> Self {
@@ -112,48 +158,14 @@ impl Button {
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let colors = self.theme.colors;
-        let (bg, hover_bg, border, text_color) = if self.disabled {
-            (
-                colors.surface_elevated,
-                colors.surface_elevated,
-                colors.border_subtle,
-                colors.text_muted,
-            )
-        } else {
-            match self.variant {
-                ButtonVariant::Primary => (
-                    colors.accent,
-                    colors.accent_hover,
-                    colors.accent,
-                    colors.accent_foreground,
-                ),
-                ButtonVariant::Secondary => (
-                    colors.surface_elevated,
-                    colors.surface_hover,
-                    colors.border,
-                    colors.text_primary,
-                ),
-                ButtonVariant::Subtle => (
-                    colors.surface,
-                    colors.surface_hover,
-                    colors.border_subtle,
-                    colors.text_secondary,
-                ),
-                ButtonVariant::Danger => (
-                    colors.danger,
-                    colors.danger.opacity(0.85),
-                    colors.danger,
-                    colors.badge_foreground,
-                ),
-            }
-        };
-
+        let (bg, hover_bg, border, text_color) = self.palette();
         let aria_label: SharedString = match (&self.disabled_reason, self.disabled) {
             (Some(reason), true) => format!("{} ({})", self.label, reason).into(),
             _ => self.label.clone(),
         };
 
         let debug_id = self.id.to_string();
+        let label_id = format!("{debug_id}-label");
         let mut el = div()
             .id(self.id)
             .debug_selector(move || debug_id.clone())
@@ -185,7 +197,12 @@ impl RenderOnce for Button {
             }))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(text_color)
-            .when(self.full_width, gpui::Styled::w_full)
+            .when(self.full_width, |this| {
+                this.w_full().min_w_0().overflow_hidden()
+            })
+            .when(self.variant == ButtonVariant::Primary, |this| {
+                this.font_weight(gpui::FontWeight::SEMIBOLD)
+            })
             .when(!self.disabled, |this| {
                 this.cursor_pointer()
                     .hover(move |style| style.bg(hover_bg))
@@ -206,7 +223,13 @@ impl RenderOnce for Button {
         el.when_some(self.leading_icon, |this, icon| {
             this.child(icon.element(14.0, text_color))
         })
-        .child(self.label)
+        .child(
+            div()
+                .debug_selector(move || label_id.clone())
+                .min_w_0()
+                .truncate()
+                .child(self.label),
+        )
     }
 }
 

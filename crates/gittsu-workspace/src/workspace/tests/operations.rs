@@ -109,10 +109,12 @@ fn sync_button_pushes_and_reports_failures(cx: &mut TestAppContext) {
     let (view, ops, cx) =
         workspace_with_operations(cx, MockGitBackend::standard(), WorkspaceServices::default());
 
+    assert!(cx.debug_bounds("toolbar-sync-action-count").is_some());
     click(cx, "toolbar-sync-action");
     assert_eq!(ops.calls(), vec![MockOperationCall::Push]);
     cx.read(|cx| assert_eq!(view.read(cx).notice_title(), Some("Pushed to origin")));
 
+    assert!(cx.debug_bounds("operation-notice").is_none());
     ops.fail_next(
         "push",
         GitError::SyncRejected {
@@ -122,7 +124,15 @@ fn sync_button_pushes_and_reports_failures(cx: &mut TestAppContext) {
     );
     click(cx, "toolbar-sync-action");
     cx.read(|cx| assert_eq!(view.read(cx).notice_title(), Some("Sync rejected")));
+    cx.read(|cx| assert_eq!(view.read(cx).status_bar_message(), "Sync rejected"));
+    assert!(cx.debug_bounds("operation-notice").is_none());
+    let bar = cx.debug_bounds("workspace-status-bar").expect("status bar");
+    let activity = cx.debug_bounds("status-bar-activity").expect("status");
+    assert!(bar.contains(&activity.center()));
+    click(cx, "notice-toggle-details");
+    assert!(cx.debug_bounds("status-details").is_some());
     click(cx, "notice-dismiss");
+    assert!(cx.debug_bounds("status-details").is_none());
     cx.read(|cx| assert_eq!(view.read(cx).notice_title(), None));
 }
 
@@ -143,6 +153,7 @@ fn cancelling_a_remote_operation_reports_cancellation(cx: &mut TestAppContext) {
     cx.read(|cx| {
         let ws = view.read(cx);
         assert!(!ws.is_operation_running());
+        assert_eq!(ws.status_bar_message(), "Operation cancelled");
         assert_eq!(ws.notice_title(), Some("Operation cancelled"));
     });
 }
@@ -245,9 +256,9 @@ fn clone_dialog_derives_destination_clones_and_opens_the_repository(cx: &mut Tes
     cx.read(|cx| {
         let ws = view.read(cx);
         assert!(ws.dialog.is_none());
-        assert_eq!(
-            ws.last_activity.as_ref().map(|a| a.verb.as_ref()),
-            Some("Cloned")
+        assert!(
+            ws.notice_title()
+                .is_some_and(|title| title.starts_with("Cloned "))
         );
         assert_eq!(
             ws.active_repository().map(|repo| repo.path.clone()),

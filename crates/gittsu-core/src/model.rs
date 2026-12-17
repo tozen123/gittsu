@@ -81,6 +81,8 @@ pub struct PushTarget {
     pub remote: String,
     /// Destination branch under refs/heads.
     pub branch: String,
+    /// Local commits absent from the push destination when a push is offered and measured.
+    pub outgoing: Option<u32>,
     /// Opaque fingerprint of the effective push URL, local tip and push configuration.
     pub fingerprint: [u8; 32],
 }
@@ -255,9 +257,13 @@ impl BranchInfo {
                     let Some(target) = &self.push_target else {
                         return SyncAction::Unavailable;
                     };
+                    let outgoing = target.outgoing.unwrap_or(*ahead);
+                    if outgoing == 0 {
+                        return SyncAction::Fetch { remote };
+                    }
                     SyncAction::Push {
                         remote: target.remote.clone(),
-                        ahead: *ahead,
+                        ahead: outgoing,
                     }
                 } else {
                     SyncAction::Fetch { remote }
@@ -759,6 +765,7 @@ mod tests {
         branch.push_target = Some(PushTarget {
             remote: "upstream".to_owned(),
             branch: "main".to_owned(),
+            outgoing: Some(1),
             fingerprint: [0; 32],
         });
         let push = branch.sync_action();

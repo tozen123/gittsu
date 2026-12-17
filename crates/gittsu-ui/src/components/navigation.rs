@@ -163,6 +163,7 @@ pub struct ToolbarSection {
     theme: Theme,
     width: Option<f32>,
     dropdown: bool,
+    count: Option<u32>,
     active: bool,
     disabled: bool,
     disabled_reason: Option<SharedString>,
@@ -171,6 +172,19 @@ pub struct ToolbarSection {
 }
 
 impl ToolbarSection {
+    fn accessible_label(&self) -> SharedString {
+        let aria_label: SharedString = match (&self.disabled_reason, self.disabled) {
+            (Some(reason), true) => format!("{}: {} ({})", self.caption, self.title, reason).into(),
+            _ => format!("{}: {}", self.caption, self.title).into(),
+        };
+
+        match self.count {
+            Some(1) => format!("{aria_label}, 1 commit").into(),
+            Some(n) => format!("{aria_label}, {n} commits").into(),
+            None => aria_label,
+        }
+    }
+
     /// Creates a toolbar section with a leading `icon`, muted `caption`, and bold `title`.
     #[must_use]
     pub fn new(
@@ -188,6 +202,7 @@ impl ToolbarSection {
             theme,
             width: None,
             dropdown: false,
+            count: None,
             active: false,
             disabled: false,
             disabled_reason: None,
@@ -200,6 +215,13 @@ impl ToolbarSection {
     #[must_use]
     pub const fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// Shows an exact, nonzero count beside the section title.
+    #[must_use]
+    pub fn count(mut self, count: Option<u32>) -> Self {
+        self.count = count.filter(|n| *n > 0);
         self
     }
 
@@ -255,12 +277,9 @@ impl RenderOnce for ToolbarSection {
         let typography = self.theme.typography;
         let interactive = !self.disabled;
 
-        let aria_label: SharedString = match (&self.disabled_reason, self.disabled) {
-            (Some(reason), true) => format!("{}: {} ({})", self.caption, self.title, reason).into(),
-            _ => format!("{}: {}", self.caption, self.title).into(),
-        };
-
+        let aria_label = self.accessible_label();
         let debug_id = self.id.to_string();
+        let badge_id = format!("{debug_id}-count");
         let mut el = div()
             .id(self.id)
             .debug_selector(move || debug_id.clone())
@@ -335,6 +354,21 @@ impl RenderOnce for ToolbarSection {
                             .child(self.title),
                     ),
             )
+            .when_some(self.count, |this, count| {
+                this.child(
+                    div()
+                        .debug_selector(move || badge_id.clone())
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(colors.surface_selected)
+                        .px(px(Spacing::SM))
+                        .py(px(2.0))
+                        .text_size(px(typography.caption))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(colors.accent_text)
+                        .child(count.to_string()),
+                )
+            })
             .when(self.dropdown, |this| {
                 this.child(Icon::ChevronDown.element(14.0, colors.text_secondary))
             })

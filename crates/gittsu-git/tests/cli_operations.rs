@@ -876,6 +876,7 @@ fn push_uses_reviewed_fork_and_rejects_configuration_changes() -> Result<(), Git
     let snap = snapshot(&repo);
     assert_eq!(snap.branch.sync_action().title(), "Push fork");
     ops.push(&snap.summary, &snap.branch, &ctx)?;
+    assert_eq!(snapshot(&repo).branch.sync_action().title(), "Fetch origin");
     assert_eq!(
         s.git(&s.path("fork"), &["rev-parse", "main"]),
         s.git(&repo, &["rev-parse", "main"])

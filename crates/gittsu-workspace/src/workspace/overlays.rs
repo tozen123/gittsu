@@ -1,9 +1,7 @@
-//! Rendering of the branch dropdown, modal dialogs, and the operation notice banner.
+//! Rendering of the branch dropdown and modal dialogs.
 
 use gittsu_core::{BranchSummary, OperationProgress};
-use gittsu_ui::{
-    Button, ButtonVariant, ControlMetrics, Dialog, Icon, Notice, ProgressBar, Spacing,
-};
+use gittsu_ui::{Button, ButtonVariant, ControlMetrics, Dialog, Icon, ProgressBar, Spacing};
 use gpui::{AnyElement, Context, IntoElement, Role, SharedString, div, prelude::*, px};
 
 use super::WorkspaceView;
@@ -26,28 +24,6 @@ pub(super) fn progress_fraction(progress: Option<&OperationProgress>) -> Option<
 }
 
 impl WorkspaceView {
-    pub(super) fn render_notice(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let notice = self.notice.as_ref()?;
-        let mut element = Notice::new(
-            "operation-notice",
-            notice.tone,
-            notice.title.clone(),
-            self.theme,
-        )
-        .on_dismiss(cx.listener(|this, _, _, cx| this.dismiss_notice(cx)));
-        if let Some(message) = notice.message.clone() {
-            element = element.message(message);
-        }
-        if notice.detail.is_some() {
-            element = element.detail(
-                notice.detail.clone(),
-                notice.show_detail,
-                cx.listener(|this, _, _, cx| this.toggle_notice_detail(cx)),
-            );
-        }
-        Some(element)
-    }
-
     pub(super) fn render_branch_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let colors = theme.colors;

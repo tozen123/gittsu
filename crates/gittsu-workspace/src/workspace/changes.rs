@@ -160,18 +160,12 @@ impl WorkspaceView {
             .state
             .snapshot()
             .map_or_else(|| "branch".to_owned(), |snap| snap.branch.display_name());
-        let staged = self.staged_file_count();
         let blocker = self.commit_blocker(cx);
         let committing = self.running_operation_kind() == Some(OperationKind::Commit);
         let label = if committing {
-            "CommittingÃ¢â‚¬Â¦".to_owned()
-        } else if staged == 0 {
-            format!("Commit to {branch_name}")
+            "Committing…".to_owned()
         } else {
-            format!(
-                "Commit {staged} file{} to {branch_name}",
-                if staged == 1 { "" } else { "s" }
-            )
+            format!("Commit to {branch_name}")
         };
 
         let button = Button::new("commit-submit", label, theme)

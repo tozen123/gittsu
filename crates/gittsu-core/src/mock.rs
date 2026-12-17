@@ -242,6 +242,7 @@ fn build_active_fixture() -> RepositorySnapshot {
             push_target: Some(crate::PushTarget {
                 remote: "origin".to_owned(),
                 branch: "main".to_owned(),
+                outgoing: Some(1),
                 fingerprint: [0; 32],
             }),
             ..BranchInfo::named("main", Some("origin/main".to_owned()), 1, 0)
