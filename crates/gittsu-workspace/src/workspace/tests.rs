@@ -455,6 +455,8 @@ fn loads_pending_file_and_commit_diffs_on_demand_and_records_opened_repo(cx: &mu
         history: CommitHistory::Available(Arc::from(vec![CommitSummary {
             id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
             short_id: "aaaaaaa".to_owned(),
+            parents: Arc::from(Vec::new()),
+            refs: Arc::from(Vec::new()),
             summary: "initial".to_owned(),
             body: None,
             author_name: "Dev".to_owned(),
@@ -1449,5 +1451,63 @@ fn status_bar_reports_fetch_activity_preserves_per_repo_and_toggles_diff_mode(
     click(cx, "status-bar-diff-mode");
     cx.read(|cx| {
         assert_eq!(view.read(cx).diff_view_mode(), DiffViewMode::Split);
+    });
+}
+
+#[gpui::test]
+fn history_tab_precomputes_and_renders_commit_network_graph(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snap = backend
+        .load_snapshot(&backend.repositories()[0])
+        .expect("active");
+    let make = |id: &str, parents: &[&str], summary: &str| CommitSummary {
+        id: id.to_owned(),
+        short_id: id.chars().take(7).collect(),
+        parents: Arc::from(
+            parents
+                .iter()
+                .map(|parent| (*parent).to_owned())
+                .collect::<Vec<_>>(),
+        ),
+        refs: Arc::from(Vec::new()),
+        summary: summary.to_owned(),
+        body: None,
+        author_name: "Dev".to_owned(),
+        author_email: "dev@gittsu.dev".to_owned(),
+        timestamp_display: "2026-12-16 12:00 UTC".to_owned(),
+        changed_files: Arc::from(Vec::new()),
+        diff: FileDiff::unified(Arc::from(Vec::new())),
+    };
+    snap.history = CommitHistory::Available(Arc::from(vec![
+        make("m111111", &["a111111", "b111111"], "merge feature"),
+        make("b111111", &["base111"], "feature commit"),
+        make("a111111", &["base111"], "main commit"),
+        make("base111", &[], "initial commit"),
+    ]));
+    backend.insert_snapshot(snap);
+
+    let (view, _ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+
+    click(cx, "sidebar-tab-history");
+    let row = cx
+        .debug_bounds("commit-row-1")
+        .expect("visible history row");
+    let text = cx
+        .debug_bounds("commit-text-1")
+        .expect("visible commit text");
+    assert_eq!(row.size.height, px(ControlMetrics::COMMIT_ROW_HEIGHT));
+    assert_eq!(
+        text.origin.x - row.origin.x,
+        px(CommitGraphCell::column_width(2))
+    );
+    assert!(text.size.width > px(0.0));
+    click(cx, "commit-row-1");
+
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).state().selected_commit(), Some("b111111"));
+        let graph = view.read(cx).commit_graph();
+        assert_eq!(graph.len(), 4);
+        assert_eq!(graph.max_lanes(), 2);
+        assert!(graph.rows()[0].is_merge);
     });
 }

@@ -587,6 +587,28 @@ pub struct CommitDetail {
     pub diff: FileDiff,
 }
 
+/// Classification of a Git ref label attached to a commit in the History graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CommitRefKind {
+    /// Active `HEAD` branch (or detached `HEAD` marker).
+    Head,
+    /// Local branch under `refs/heads/*`.
+    LocalBranch,
+    /// Tag under `refs/tags/*`.
+    Tag,
+    /// Remote-tracking branch under `refs/remotes/*`.
+    RemoteBranch,
+}
+
+/// Compact Git ref badge displayed on a commit row in the History graph.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CommitRef {
+    /// Classification of the ref (used for badge styling and ordering).
+    pub kind: CommitRefKind,
+    /// Display name of the branch, tag, or `HEAD`.
+    pub name: String,
+}
+
 /// Summary of a commit displayed in the History tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitSummary {
@@ -594,6 +616,10 @@ pub struct CommitSummary {
     pub id: String,
     /// Abbreviated commit identifier (typically 7 characters).
     pub short_id: String,
+    /// Ordered parent commit object identifiers (first-parent first, empty for root commits).
+    pub parents: Arc<[String]>,
+    /// Branch and tag refs pointing directly to this commit.
+    pub refs: Arc<[CommitRef]>,
     /// First-line commit summary.
     pub summary: String,
     /// Optional extended commit description body.
@@ -608,6 +634,14 @@ pub struct CommitSummary {
     pub changed_files: Arc<[PathBuf]>,
     /// Diff preview associated with this commit.
     pub diff: FileDiff,
+}
+
+impl CommitSummary {
+    /// Returns `true` when this commit has more than one parent.
+    #[must_use]
+    pub fn is_merge(&self) -> bool {
+        self.parents.len() > 1
+    }
 }
 
 /// Commit history state for a repository snapshot.

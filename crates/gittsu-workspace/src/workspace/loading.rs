@@ -116,6 +116,7 @@ impl WorkspaceView {
                     self.persist(move || record(&path), cx);
                 }
                 let snapshot_id = snapshot.summary.id.clone();
+                self.cached_commit_graph = Arc::new(build_commit_graph(snapshot.history.commits()));
                 self.state.apply_snapshot(snapshot);
                 if self.manual_refresh_generation == Some(generation) {
                     self.manual_refresh_generation = None;
@@ -130,6 +131,7 @@ impl WorkspaceView {
                 if self.manual_refresh_generation == Some(generation) {
                     self.manual_refresh_generation = None;
                 }
+                self.cached_commit_graph = Arc::new(CommitGraph::empty());
                 self.state.apply_failure(error);
                 self.clear_diff_cache();
                 self.show_error_details = false;

@@ -5,6 +5,7 @@
 
 pub mod backend;
 pub mod error;
+pub mod graph;
 pub mod model;
 pub mod operations;
 pub mod state;
@@ -14,10 +15,11 @@ pub mod mock;
 
 pub use backend::GitBackend;
 pub use error::GitError;
+pub use graph::{CommitGraph, GraphEdge, GraphLane, GraphRow, build_commit_graph};
 pub use model::{
-    BranchInfo, BranchState, CommitDetail, CommitHistory, CommitSummary, DiffHunk, DiffLine,
-    DiffLineKind, FileChange, FileDiff, FileStatus, PushTarget, RepositoryId, RepositorySnapshot,
-    RepositorySummary, SyncAction, Tracking,
+    BranchInfo, BranchState, CommitDetail, CommitHistory, CommitRef, CommitRefKind, CommitSummary,
+    DiffHunk, DiffLine, DiffLineKind, FileChange, FileDiff, FileStatus, PushTarget, RepositoryId,
+    RepositorySnapshot, RepositorySummary, SyncAction, Tracking,
 };
 pub use operations::{
     BranchKind, BranchSummary, CancellationToken, CommitMessage, CommitOutcome, DiffSide,

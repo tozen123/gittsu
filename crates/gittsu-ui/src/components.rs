@@ -12,6 +12,8 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 mod buttons;
 pub use buttons::*;
+mod commit_graph;
+pub use commit_graph::*;
 mod navigation;
 pub use navigation::*;
 mod files;

@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{
     BranchInfo, BranchKind, BranchSummary, CommitDetail, CommitHistory, CommitMessage,
-    CommitOutcome, CommitSummary, DiffHunk, DiffLine, DiffLineKind, DiffSide, FileChange, FileDiff,
-    FileStatus, GitBackend, GitError, GitOperations, HunkSelection, OperationContext,
-    OperationProgress, RepositoryId, RepositorySnapshot, RepositorySummary,
+    CommitOutcome, CommitRef, CommitRefKind, CommitSummary, DiffHunk, DiffLine, DiffLineKind,
+    DiffSide, FileChange, FileDiff, FileStatus, GitBackend, GitError, GitOperations, HunkSelection,
+    OperationContext, OperationProgress, RepositoryId, RepositorySnapshot, RepositorySummary,
 };
 
 /// Deterministic in-memory implementation of [`GitBackend`] for automated tests.
@@ -208,6 +208,11 @@ fn build_active_fixture() -> RepositorySnapshot {
         CommitSummary {
             id: "a4f92c1e8b304d1f2a6c9e0b1d7f5a2c3e8b9d01".to_owned(),
             short_id: "a4f92c1".to_owned(),
+            parents: Arc::from(vec!["7c31b04d9e2f8a1c6b4d2e9f0a3c5b7d8e1f2a3b".to_owned()]),
+            refs: Arc::from(vec![CommitRef {
+                kind: CommitRefKind::Head,
+                name: "main".to_owned(),
+            }]),
             summary: "feat: initial workspace commit".to_owned(),
             body: Some("Extended commit description.".to_owned()),
             author_name: "Test Author".to_owned(),
@@ -219,6 +224,8 @@ fn build_active_fixture() -> RepositorySnapshot {
         CommitSummary {
             id: "7c31b04d9e2f8a1c6b4d2e9f0a3c5b7d8e1f2a3b".to_owned(),
             short_id: "7c31b04".to_owned(),
+            parents: Arc::from(Vec::new()),
+            refs: Arc::from(Vec::new()),
             summary: "chore: bootstrap repository".to_owned(),
             body: None,
             author_name: "Test Author".to_owned(),

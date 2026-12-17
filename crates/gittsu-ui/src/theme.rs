@@ -163,6 +163,8 @@ pub struct ThemeColors {
     pub selection: Hsla,
     /// Scrim drawn behind modal dialogs.
     pub overlay: Hsla,
+    /// Fixed swimlane palette for the commit history network graph (lane 0 is the primary accent).
+    pub graph_lanes: [Hsla; 6],
 }
 
 /// Consistent 4px-grid spacing scale (`4, 8, 12, 16, 20, 24, 32`).
@@ -377,6 +379,14 @@ impl Theme {
                 diff_line_number: rgb(0x007A_7972).into(),
                 selection: rgba(0x3BB4_DB59).into(),
                 overlay: rgba(0x0000_0099).into(),
+                graph_lanes: [
+                    rgb(0x003B_B4DB).into(),
+                    rgb(0x00E0_A855).into(),
+                    rgb(0x006B_BF73).into(),
+                    rgb(0x00E0_7A68).into(),
+                    rgb(0x00A9_8EE0).into(),
+                    rgb(0x0058_B8A8).into(),
+                ],
             },
             typography: Typography::standard(),
         }
@@ -419,6 +429,14 @@ impl Theme {
                 diff_line_number: rgb(0x008F_8C84).into(),
                 selection: rgba(0x3BB4_DB47).into(),
                 overlay: rgba(0x1E1D_1A59).into(),
+                graph_lanes: [
+                    rgb(0x0026_93B8).into(),
+                    rgb(0x00B8_7818).into(),
+                    rgb(0x003A_8543).into(),
+                    rgb(0x00C2_4F3C).into(),
+                    rgb(0x0078_58B5).into(),
+                    rgb(0x0028_8576).into(),
+                ],
             },
             typography: Typography::standard(),
         }
@@ -457,6 +475,18 @@ mod tests {
         let sky_blue: Hsla = rgb(0x003B_B4DB).into();
         assert_eq!(Theme::dark().colors.accent, sky_blue);
         assert_eq!(Theme::light().colors.accent, sky_blue);
+    }
+
+    #[test]
+    fn graph_lane_palette_provides_distinct_colors_in_both_modes() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let lanes = theme.colors.graph_lanes;
+            for (i, a) in lanes.iter().enumerate() {
+                for b in &lanes[i + 1..] {
+                    assert_ne!(a, b);
+                }
+            }
+        }
     }
 
     #[test]

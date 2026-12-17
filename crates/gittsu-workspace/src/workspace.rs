@@ -14,14 +14,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gittsu_core::{
-    CommitDetail, CommitHistory, CommitSummary, DiffSide, FileChange, FileDiff, FileStatus,
-    GitBackend, GitError, GitOperations, RepositoryId, RepositorySnapshot, RepositoryState,
-    RepositorySummary, SidebarTab, SyncAction,
+    CommitDetail, CommitGraph, CommitHistory, CommitRefKind, CommitSummary, DiffSide, FileChange,
+    FileDiff, FileStatus, GitBackend, GitError, GitOperations, GraphRow, RepositoryId,
+    RepositorySnapshot, RepositoryState, RepositorySummary, SidebarTab, SyncAction,
+    build_commit_graph,
 };
 use gittsu_ui::{
-    Button, ButtonVariant, CheckState, Checkbox, ControlMetrics, EmptyState, ErrorState, FileRow,
-    GittsuMark, Icon, IconButton, LoadingState, SegmentItem, SegmentedControl, Spacing,
-    StatusBadge, StatusTone, Theme, ThemeMode, ThemePreference, ToolbarSection, Typography,
+    Button, ButtonVariant, CheckState, Checkbox, CommitGraphCell, ControlMetrics, EmptyState,
+    ErrorState, FileRow, GittsuMark, GraphCellEdge, GraphCellLane, Icon, IconButton, LoadingState,
+    SegmentItem, SegmentedControl, Spacing, StatusBadge, StatusTone, Theme, ThemeMode,
+    ThemePreference, ToolbarSection, Typography,
 };
 use gpui::{
     Context, Div, FocusHandle, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -108,6 +110,7 @@ pub struct WorkspaceView {
     diff_view_mode: DiffViewMode,
     cached_diff_rows: crate::diff_viewer::DiffRows,
     cached_split_diff_rows: SplitDiffRows,
+    cached_commit_graph: Arc<CommitGraph>,
     operation: Option<RunningOperation>,
     operation_generation: u64,
     operation_task: Option<Task<()>>,
@@ -210,6 +213,7 @@ impl WorkspaceView {
             diff_view_mode: DiffViewMode::default(),
             cached_diff_rows: crate::diff_viewer::DiffRows::default(),
             cached_split_diff_rows: SplitDiffRows::default(),
+            cached_commit_graph: Arc::new(CommitGraph::empty()),
             operation: None,
             operation_generation: 0,
             operation_task: None,
@@ -246,6 +250,12 @@ impl WorkspaceView {
     #[must_use]
     pub const fn state(&self) -> &RepositoryState {
         &self.state
+    }
+
+    /// Returns a read-only reference to the precomputed commit network graph.
+    #[must_use]
+    pub fn commit_graph(&self) -> &CommitGraph {
+        &self.cached_commit_graph
     }
 
     /// Returns the currently active [`RepositoryId`], if any.
@@ -806,9 +816,57 @@ const fn file_badge(status: FileStatus) -> (Icon, StatusTone) {
     }
 }
 
+fn build_graph_cell(
+    row: &GraphRow,
+    max_lanes: usize,
+    is_selected: bool,
+    theme: &Theme,
+) -> CommitGraphCell {
+    CommitGraphCell::new(
+        row.lane,
+        row.color_index,
+        row.is_merge,
+        is_selected,
+        row.has_incoming,
+        max_lanes,
+        *theme,
+    )
+    .pass_through(
+        row.pass_through
+            .iter()
+            .map(|lane| GraphCellLane {
+                lane: lane.lane,
+                color_index: lane.color_index,
+            })
+            .collect(),
+    )
+    .incoming(
+        row.incoming
+            .iter()
+            .map(|edge| GraphCellEdge {
+                from_lane: edge.from_lane,
+                to_lane: edge.to_lane,
+                color_index: edge.color_index,
+            })
+            .collect(),
+    )
+    .outgoing(
+        row.outgoing
+            .iter()
+            .map(|edge| GraphCellEdge {
+                from_lane: edge.from_lane,
+                to_lane: edge.to_lane,
+                color_index: edge.color_index,
+            })
+            .collect(),
+    )
+}
+
 fn render_commit_row(
     index: usize,
     commit: &CommitSummary,
+    graph_row: Option<&GraphRow>,
+    max_lanes: usize,
     is_selected: bool,
     theme: &Theme,
     cx: &mut Context<WorkspaceView>,
@@ -816,25 +874,22 @@ fn render_commit_row(
     let colors = theme.colors;
     let typography = theme.typography;
     let commit_id = commit.id.clone();
+    let graph_cell = graph_row.map(|row| build_graph_cell(row, max_lanes, is_selected, theme));
 
     div()
         .id(("commit-row", index))
+        .debug_selector(move || format!("commit-row-{index}"))
         .role(Role::ListItem)
         .aria_label(commit.summary.clone())
         .flex()
-        .flex_col()
-        .justify_center()
+        .items_center()
         .w_full()
         .h(px(ControlMetrics::COMMIT_ROW_HEIGHT))
-        .px(px(Spacing::MD))
-        .gap(px(Spacing::XS))
         .bg(if is_selected {
             colors.surface_selected
         } else {
             colors.surface
         })
-        .border_b_1()
-        .border_color(colors.border_subtle)
         .cursor_pointer()
         .hover(move |style| {
             if is_selected {
@@ -846,9 +901,75 @@ fn render_commit_row(
         .on_click(cx.listener(move |view, _, _, cx| {
             view.select_commit(&commit_id, cx);
         }))
+        .children(graph_cell)
         .child(
             div()
-                .w_full()
+                .debug_selector(move || format!("commit-text-{index}"))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .pr(px(Spacing::MD))
+                .gap(px(Spacing::XS))
+                .border_b_1()
+                .border_color(colors.border_subtle)
+                .child(render_commit_summary_line(commit, is_selected, theme))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(Spacing::SM))
+                        .text_size(px(typography.caption))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(Spacing::SM))
+                                .min_w_0()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .text_color(colors.accent_text)
+                                        .child(commit.short_id.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .text_color(colors.text_secondary)
+                                        .child(commit.author_name.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(colors.text_muted)
+                                .child(commit.timestamp_display.clone()),
+                        ),
+                ),
+        )
+}
+
+fn render_commit_summary_line(commit: &CommitSummary, is_selected: bool, theme: &Theme) -> Div {
+    let colors = theme.colors;
+    let typography = theme.typography;
+    let visible_refs = commit.refs.iter().take(2);
+    let extra_refs = commit.refs.len().saturating_sub(2);
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(Spacing::XS))
+        .w_full()
+        .min_w_0()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
@@ -861,41 +982,22 @@ fn render_commit_row(
                 .text_color(colors.text_primary)
                 .child(commit.summary.clone()),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(Spacing::SM))
-                .text_size(px(typography.caption))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(Spacing::SM))
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .text_color(colors.accent_text)
-                                .child(commit.short_id.clone()),
-                        )
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .text_color(colors.text_secondary)
-                                .child(commit.author_name.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(colors.text_muted)
-                        .child(commit.timestamp_display.clone()),
-                ),
-        )
+        .children(visible_refs.map(|commit_ref| {
+            let tone = match commit_ref.kind {
+                CommitRefKind::Head => StatusTone::Accent,
+                CommitRefKind::LocalBranch => StatusTone::Success,
+                CommitRefKind::Tag => StatusTone::Warning,
+                CommitRefKind::RemoteBranch => StatusTone::Muted,
+            };
+            StatusBadge::new(commit_ref.name.clone(), tone, *theme)
+        }))
+        .when(extra_refs > 0, |el| {
+            el.child(StatusBadge::new(
+                format!("+{extra_refs}"),
+                StatusTone::Muted,
+                *theme,
+            ))
+        })
 }
 
 #[cfg(test)]

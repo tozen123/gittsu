@@ -9,8 +9,9 @@ pub mod text_input;
 pub mod theme;
 
 pub use components::{
-    Button, ButtonVariant, CheckState, Checkbox, Dialog, EmptyState, ErrorState, FieldFrame,
-    FileRow, IconButton, LoadingState, Notice, NoticeTone, ProgressBar, SegmentItem,
+    Button, ButtonVariant, CheckState, Checkbox, CommitGraphCell, Dialog, EmptyState, ErrorState,
+    FieldFrame, FileRow, GRAPH_LANE_WIDTH, GRAPH_MAX_VISIBLE_LANES, GRAPH_PADDING_X, GraphCellEdge,
+    GraphCellLane, IconButton, LoadingState, Notice, NoticeTone, ProgressBar, SegmentItem,
     SegmentedControl, StatusBadge, StatusTone, ToolbarSection,
 };
 pub use icons::{Assets, GittsuMark, Icon, MarkLayer};

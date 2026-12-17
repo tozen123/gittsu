@@ -1,11 +1,12 @@
 //! Read-only commit history traversal and on-demand commit diff inspection via `gix`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gittsu_core::{
-    CommitDetail, CommitHistory, CommitSummary, DiffHunk, DiffLine, DiffLineKind, FileDiff,
-    GitError,
+    CommitDetail, CommitHistory, CommitRef, CommitRefKind, CommitSummary, DiffHunk, DiffLine,
+    DiffLineKind, FileDiff, GitError,
 };
 use gix::bstr::BStr;
 use gix::object::tree::diff::ChangeDetached;
@@ -18,12 +19,100 @@ const MAX_HISTORY_COMMITS: usize = 200;
 /// Maximum number of files diffed inline for a single commit detail view.
 const MAX_COMMIT_DIFF_FILES: usize = 50;
 
-/// A single successful history keyed by the worktree and complete HEAD object ID.
+/// A single successful history keyed by worktree path, HEAD, and ref targets.
 #[derive(Debug)]
 pub(crate) struct CachedHistory {
     root: PathBuf,
+    head_ref: Option<String>,
     head: gix::ObjectId,
+    refs_fingerprint: Vec<(String, gix::ObjectId)>,
     history: CommitHistory,
+}
+
+struct RefSnapshot {
+    head_ref: Option<String>,
+    walk_tips: Vec<gix::ObjectId>,
+    refs_by_commit: HashMap<gix::ObjectId, Vec<CommitRef>>,
+    fingerprint: Vec<(String, gix::ObjectId)>,
+}
+
+fn collect_refs_and_tips(repo: &gix::Repository, head_id: gix::ObjectId) -> RefSnapshot {
+    let head_ref = repo
+        .head_name()
+        .ok()
+        .flatten()
+        .map(|name| name.as_bstr().to_string());
+
+    let mut walk_tips = vec![head_id];
+    let mut refs_by_commit: HashMap<gix::ObjectId, Vec<CommitRef>> = HashMap::new();
+    let mut fingerprint: Vec<(String, gix::ObjectId)> = Vec::new();
+
+    if head_ref.is_none() {
+        refs_by_commit.entry(head_id).or_default().push(CommitRef {
+            kind: CommitRefKind::Head,
+            name: "HEAD".to_owned(),
+        });
+    }
+
+    if let Ok(platform) = repo.references()
+        && let Ok(iter) = platform.all()
+    {
+        for mut reference in iter.flatten() {
+            let full_name = reference.name().as_bstr().to_string();
+            if full_name.starts_with("refs/remotes/") && full_name.ends_with("/HEAD") {
+                continue;
+            }
+            let Ok(peeled) = reference.peel_to_id() else {
+                continue;
+            };
+            let oid = peeled.detach();
+
+            let commit_ref = if let Some(branch) = full_name.strip_prefix("refs/heads/") {
+                if !walk_tips.contains(&oid) {
+                    walk_tips.push(oid);
+                }
+                let kind = if head_ref.as_deref() == Some(full_name.as_str()) {
+                    CommitRefKind::Head
+                } else {
+                    CommitRefKind::LocalBranch
+                };
+                Some(CommitRef {
+                    kind,
+                    name: branch.to_owned(),
+                })
+            } else if let Some(tag) = full_name.strip_prefix("refs/tags/") {
+                Some(CommitRef {
+                    kind: CommitRefKind::Tag,
+                    name: tag.to_owned(),
+                })
+            } else {
+                full_name
+                    .strip_prefix("refs/remotes/")
+                    .map(|remote| CommitRef {
+                        kind: CommitRefKind::RemoteBranch,
+                        name: remote.to_owned(),
+                    })
+            };
+
+            if let Some(label) = commit_ref {
+                fingerprint.push((full_name, oid));
+                refs_by_commit.entry(oid).or_default().push(label);
+            }
+        }
+    }
+
+    fingerprint.sort();
+    for labels in refs_by_commit.values_mut() {
+        labels.sort();
+        labels.dedup();
+    }
+
+    RefSnapshot {
+        head_ref,
+        walk_tips,
+        refs_by_commit,
+        fingerprint,
+    }
 }
 
 pub(crate) fn cached_history(
@@ -32,39 +121,41 @@ pub(crate) fn cached_history(
     cache: &std::sync::Mutex<Option<CachedHistory>>,
 ) -> CommitHistory {
     let head = repo.head().ok().and_then(|h| h.id().map(gix::Id::detach));
-    if let Some(id) = head
+    let snapshot = head.map(|id| collect_refs_and_tips(repo, id));
+
+    if let (Some(id), Some(ref_snap)) = (head, snapshot.as_ref())
         && let Ok(guard) = cache.lock()
         && let Some(entry) = guard.as_ref()
         && entry.root == root
         && entry.head == id
+        && entry.head_ref == ref_snap.head_ref
+        && entry.refs_fingerprint == ref_snap.fingerprint
     {
         return entry.history.clone();
     }
-    let history = match load_commit_history(repo) {
-        Ok(value) => value,
-        Err(error) => {
-            return CommitHistory::Unavailable {
-                reason: error.user_message(),
-            };
+
+    match load_commit_history_with_refs(repo, snapshot) {
+        Ok((value, used_refs)) => {
+            if let (Some(head), Some(ref_snap)) = (head, used_refs)
+                && let Ok(mut guard) = cache.lock()
+            {
+                *guard = Some(CachedHistory {
+                    root: root.to_owned(),
+                    head_ref: ref_snap.head_ref,
+                    head,
+                    refs_fingerprint: ref_snap.fingerprint,
+                    history: value.clone(),
+                });
+            }
+            value
         }
-    };
-    if let Some(head) = head
-        && history
-            .commits()
-            .first()
-            .is_some_and(|c| c.id.parse::<gix::ObjectId>().ok() == Some(head))
-        && let Ok(mut guard) = cache.lock()
-    {
-        *guard = Some(CachedHistory {
-            root: root.to_owned(),
-            head,
-            history: history.clone(),
-        });
+        Err(error) => CommitHistory::Unavailable {
+            reason: error.user_message(),
+        },
     }
-    history
 }
 
-/// Loads recent commit summaries reachable from `HEAD` in strictly read-only mode.
+/// Loads recent commit summaries reachable from `HEAD` and local branches in strictly read-only mode.
 ///
 /// Unborn branches return an empty [`CommitHistory::Available`] list cleanly.
 ///
@@ -72,21 +163,30 @@ pub(crate) fn cached_history(
 ///
 /// Returns [`GitError::BackendFailure`] if traversing commits fails.
 pub fn load_commit_history(repo: &gix::Repository) -> Result<CommitHistory, GitError> {
+    load_commit_history_with_refs(repo, None).map(|(history, _)| history)
+}
+
+fn load_commit_history_with_refs(
+    repo: &gix::Repository,
+    precomputed: Option<RefSnapshot>,
+) -> Result<(CommitHistory, Option<RefSnapshot>), GitError> {
     let head = repo.head().map_err(|err| GitError::BackendFailure {
         message: "Failed to read repository HEAD reference.".to_owned(),
         detail: err.to_string(),
     })?;
 
     if head.is_unborn() {
-        return Ok(CommitHistory::Available(Arc::from(Vec::new())));
+        return Ok((CommitHistory::Available(Arc::from(Vec::new())), None));
     }
 
     let Some(head_id) = head.id() else {
-        return Ok(CommitHistory::Available(Arc::from(Vec::new())));
+        return Ok((CommitHistory::Available(Arc::from(Vec::new())), None));
     };
 
+    let mut ref_snap = precomputed.unwrap_or_else(|| collect_refs_and_tips(repo, head_id.detach()));
+
     let walk = repo
-        .rev_walk([head_id.detach()])
+        .rev_walk(ref_snap.walk_tips.iter().copied())
         .all()
         .map_err(|err| GitError::BackendFailure {
             message: "Failed to initialize commit history traversal.".to_owned(),
@@ -109,6 +209,8 @@ pub fn load_commit_history(repo: &gix::Repository) -> Result<CommitHistory, GitE
 
         let full_id = info.id.to_string();
         let short_id = info.id.to_hex_with_len(7).to_string();
+        let parents: Vec<String> = commit.parent_ids().map(|id| id.to_string()).collect();
+        let refs = ref_snap.refs_by_commit.remove(&info.id).unwrap_or_default();
 
         let message_raw = String::from_utf8_lossy(commit.message_raw_sloppy()).into_owned();
         let (summary, body) = split_commit_message(&message_raw);
@@ -127,6 +229,8 @@ pub fn load_commit_history(repo: &gix::Repository) -> Result<CommitHistory, GitE
         commits.push(CommitSummary {
             id: full_id,
             short_id,
+            parents: Arc::from(parents),
+            refs: Arc::from(refs),
             summary,
             body,
             author_name,
@@ -137,7 +241,7 @@ pub fn load_commit_history(repo: &gix::Repository) -> Result<CommitHistory, GitE
         });
     }
 
-    Ok(CommitHistory::Available(Arc::from(commits)))
+    Ok((CommitHistory::Available(Arc::from(commits)), Some(ref_snap)))
 }
 
 /// Loads changed file paths and combined unified diff hunks for `commit_id`.

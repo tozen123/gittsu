@@ -511,3 +511,47 @@ fn aggregate_commit_limit_preserves_the_complete_path_list() -> Result<(), GitEr
     );
     Ok(())
 }
+
+#[test]
+fn commit_history_populates_parents_refs_and_multi_lane_merge_graph() -> Result<(), GitError> {
+    let repo = TempRepo::init();
+    repo.write_file("base.txt", "base\n");
+    repo.commit_all("base");
+
+    repo.git(&["checkout", "-b", "feature"]);
+    repo.write_file("feat.txt", "feat\n");
+    repo.commit_all("feature work");
+
+    repo.git(&["checkout", "main"]);
+    repo.write_file("main.txt", "main\n");
+    repo.commit_all("main work");
+
+    repo.git(&["merge", "--no-ff", "feature", "-m", "merge feature"]);
+    repo.git(&["tag", "v1.0"]);
+
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(repo.path())?;
+    let snapshot = backend.load_snapshot(&summary)?;
+    let commits = snapshot.history.commits();
+
+    assert_eq!(commits.len(), 4);
+    let merge_commit = commits
+        .iter()
+        .find(|commit| commit.summary == "merge feature")
+        .expect("merge commit");
+    assert_eq!(merge_commit.parents.len(), 2);
+    assert!(merge_commit.is_merge());
+    assert!(merge_commit.refs.iter().any(|r| r.name == "main"));
+    assert!(merge_commit.refs.iter().any(|r| r.name == "v1.0"));
+
+    let feature_commit = commits
+        .iter()
+        .find(|commit| commit.summary == "feature work")
+        .expect("feature commit");
+    assert!(feature_commit.refs.iter().any(|r| r.name == "feature"));
+
+    let graph = gittsu_core::build_commit_graph(commits);
+    assert_eq!(graph.len(), 4);
+    assert!(graph.max_lanes() >= 2);
+    Ok(())
+}

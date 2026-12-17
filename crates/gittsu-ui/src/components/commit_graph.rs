@@ -1,0 +1,222 @@
+//! GPU-rendered swimlane cell for the virtualized commit history network graph.
+
+use gpui::{
+    App, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce, Window, canvas, fill,
+    point, prelude::*, px, size,
+};
+
+use crate::theme::{ControlMetrics, Theme};
+
+/// Horizontal spacing between adjacent graph swimlanes in logical pixels.
+pub const GRAPH_LANE_WIDTH: f32 = 14.0;
+/// Left and right horizontal inset inside the graph column.
+pub const GRAPH_PADDING_X: f32 = 8.0;
+/// Maximum number of swimlanes rendered before clamping width so commit text remains readable.
+pub const GRAPH_MAX_VISIBLE_LANES: usize = 6;
+
+const RAIL_STROKE_WIDTH: f32 = 1.75;
+const NODE_RADIUS: f32 = 3.75;
+const MERGE_NODE_RADIUS: f32 = 4.25;
+const NODE_HALO_EXTRA: f32 = 1.5;
+
+/// Active vertical rail continuing straight through a commit row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GraphCellLane {
+    /// Zero-based swimlane column index.
+    pub lane: usize,
+    /// Color index mapped modulo `ThemeColors::graph_lanes.len()`.
+    pub color_index: usize,
+}
+
+/// Directed edge entering or leaving a commit node within a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GraphCellEdge {
+    /// Source swimlane column index.
+    pub from_lane: usize,
+    /// Destination swimlane column index.
+    pub to_lane: usize,
+    /// Color index mapped modulo `ThemeColors::graph_lanes.len()`.
+    pub color_index: usize,
+}
+
+/// Presentation data for a single commit row's network graph cell.
+#[derive(IntoElement)]
+pub struct CommitGraphCell {
+    lane: usize,
+    color_index: usize,
+    is_merge: bool,
+    is_selected: bool,
+    has_incoming: bool,
+    max_lanes: usize,
+    pass_through: Vec<GraphCellLane>,
+    incoming: Vec<GraphCellEdge>,
+    outgoing: Vec<GraphCellEdge>,
+    theme: Theme,
+}
+
+impl CommitGraphCell {
+    /// Creates a new graph cell for one virtualized commit row.
+    #[must_use]
+    pub const fn new(
+        lane: usize,
+        color_index: usize,
+        is_merge: bool,
+        is_selected: bool,
+        has_incoming: bool,
+        max_lanes: usize,
+        theme: Theme,
+    ) -> Self {
+        Self {
+            lane,
+            color_index,
+            is_merge,
+            is_selected,
+            has_incoming,
+            max_lanes,
+            pass_through: Vec::new(),
+            incoming: Vec::new(),
+            outgoing: Vec::new(),
+            theme,
+        }
+    }
+
+    /// Sets vertical pass-through rails continuing through this row.
+    #[must_use]
+    pub fn pass_through(mut self, lanes: Vec<GraphCellLane>) -> Self {
+        self.pass_through = lanes;
+        self
+    }
+
+    /// Sets converging incoming edges entering this commit's node from above.
+    #[must_use]
+    pub fn incoming(mut self, edges: Vec<GraphCellEdge>) -> Self {
+        self.incoming = edges;
+        self
+    }
+
+    /// Sets outgoing edges leaving this commit's node toward parent lanes below.
+    #[must_use]
+    pub fn outgoing(mut self, edges: Vec<GraphCellEdge>) -> Self {
+        self.outgoing = edges;
+        self
+    }
+
+    /// Computes the logical pixel width of the graph column for `max_lanes`.
+    #[must_use]
+    pub fn column_width(max_lanes: usize) -> f32 {
+        let clamped = max_lanes.clamp(1, GRAPH_MAX_VISIBLE_LANES);
+        let lanes = f32::from(u8::try_from(clamped).unwrap_or(1));
+        GRAPH_PADDING_X.mul_add(2.0, lanes * GRAPH_LANE_WIDTH)
+    }
+}
+
+fn lane_x(origin_x: Pixels, lane: usize) -> Pixels {
+    let clamped = lane.min(GRAPH_MAX_VISIBLE_LANES.saturating_sub(1));
+    let lane_f32 = f32::from(u8::try_from(clamped).unwrap_or(0));
+    origin_x + px(GRAPH_PADDING_X + (lane_f32 + 0.5) * GRAPH_LANE_WIDTH)
+}
+
+const fn lane_color(theme: &Theme, color_index: usize) -> Hsla {
+    let palette = &theme.colors.graph_lanes;
+    palette[color_index % palette.len()]
+}
+
+fn stroke_line(from: Point<Pixels>, to: Point<Pixels>, color: Hsla, window: &mut Window) {
+    let mut builder = PathBuilder::stroke(px(RAIL_STROKE_WIDTH));
+    builder.move_to(from);
+    builder.line_to(to);
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn stroke_curve(from: Point<Pixels>, to: Point<Pixels>, color: Hsla, window: &mut Window) {
+    let mid_y = (from.y + to.y) * 0.5;
+    let mut builder = PathBuilder::stroke(px(RAIL_STROKE_WIDTH));
+    builder.move_to(from);
+    builder.cubic_bezier_to(to, point(from.x, mid_y), point(to.x, mid_y));
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_circle(center: Point<Pixels>, radius: f32, color: Hsla, window: &mut Window) {
+    let r = px(radius);
+    let bounds = Bounds::new(
+        point(center.x - r, center.y - r),
+        size(px(radius * 2.0), px(radius * 2.0)),
+    );
+    window.paint_quad(fill(bounds, color).corner_radii(r));
+}
+
+impl RenderOnce for CommitGraphCell {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let width = Self::column_width(self.max_lanes);
+        let theme = self.theme;
+        let row_bg = if self.is_selected {
+            theme.colors.surface_selected
+        } else {
+            theme.colors.surface
+        };
+
+        canvas(
+            |_bounds, _window, _cx| (),
+            move |bounds, (), window, _cx| {
+                let top = bounds.origin.y;
+                let bottom = bounds.origin.y + bounds.size.height;
+                let center_y = bounds.origin.y + bounds.size.height * 0.5;
+                let node_x = lane_x(bounds.origin.x, self.lane);
+
+                for rail in &self.pass_through {
+                    let x = lane_x(bounds.origin.x, rail.lane);
+                    let color = lane_color(&theme, rail.color_index);
+                    stroke_line(point(x, top), point(x, bottom), color, window);
+                }
+
+                if self.has_incoming {
+                    let color = lane_color(&theme, self.color_index);
+                    stroke_line(point(node_x, top), point(node_x, center_y), color, window);
+                }
+
+                for edge in &self.incoming {
+                    let from_x = lane_x(bounds.origin.x, edge.from_lane);
+                    let to_x = lane_x(bounds.origin.x, edge.to_lane);
+                    let color = lane_color(&theme, edge.color_index);
+                    if edge.from_lane == edge.to_lane {
+                        stroke_line(point(from_x, top), point(to_x, center_y), color, window);
+                    } else {
+                        stroke_curve(point(from_x, top), point(to_x, center_y), color, window);
+                    }
+                }
+
+                for edge in &self.outgoing {
+                    let from_x = lane_x(bounds.origin.x, edge.from_lane);
+                    let to_x = lane_x(bounds.origin.x, edge.to_lane);
+                    let color = lane_color(&theme, edge.color_index);
+                    if edge.from_lane == edge.to_lane {
+                        stroke_line(point(from_x, center_y), point(to_x, bottom), color, window);
+                    } else {
+                        stroke_curve(point(from_x, center_y), point(to_x, bottom), color, window);
+                    }
+                }
+
+                let node_center = point(node_x, center_y);
+                let node_color = lane_color(&theme, self.color_index);
+                let radius = if self.is_merge {
+                    MERGE_NODE_RADIUS
+                } else {
+                    NODE_RADIUS
+                };
+
+                paint_circle(node_center, radius + NODE_HALO_EXTRA, row_bg, window);
+                paint_circle(node_center, radius, node_color, window);
+                if self.is_merge {
+                    paint_circle(node_center, (radius - 1.75).max(1.5), row_bg, window);
+                }
+            },
+        )
+        .flex_shrink_0()
+        .w(px(width))
+        .h(px(ControlMetrics::COMMIT_ROW_HEIGHT))
+    }
+}

@@ -299,26 +299,40 @@ impl WorkspaceView {
                         let commits = snapshot.history.commits();
                         let selected_id = this.state.selected_commit();
                         let theme = this.theme;
+                        let max_lanes = this.cached_commit_graph.max_lanes();
 
                         range
                             .filter_map(|ix| {
                                 let commit = commits.get(ix)?;
+                                let graph_row = this.cached_commit_graph.get(ix);
                                 let is_selected = selected_id == Some(commit.id.as_str());
-                                Some(render_commit_row(ix, commit, is_selected, &theme, cx))
+                                Some(render_commit_row(
+                                    ix,
+                                    commit,
+                                    graph_row,
+                                    max_lanes,
+                                    is_selected,
+                                    &theme,
+                                    cx,
+                                ))
                             })
                             .collect()
                     }),
                 )
                 .track_scroll(&self.commits_scroll_handle)
-                .size_full();
+                .flex_1()
+                .min_h_0()
+                .w_full();
+                // The sidebar slot is a block. Give the virtual list a definite viewport
+                // and reserve space for the optional history limit notice.
                 div()
+                    .size_full()
                     .flex()
                     .flex_col()
-                    .flex_1()
-                    .min_h_0()
                     .when(count == 200, |el| {
                         el.child(
                             div()
+                                .flex_shrink_0()
                                 .text_size(px(theme.typography.caption))
                                 .p(px(Spacing::SM))
                                 .child("Showing the latest 200 commits"),
