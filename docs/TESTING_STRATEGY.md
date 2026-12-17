@@ -60,8 +60,8 @@ Exercise GPUI controls through their actual click or keyboard paths. Inspect bou
 
 | Area | Regression coverage |
 | --- | --- |
-| History | Verify that graph width follows each row and click the second row. At minimum width with the limit notice, eight lanes and a long ref, measure usable subject space, toggle Full graph and Compact, then scroll to row 200 and select it. Check rail coordinates and contrast on normal, hover and selected surfaces in both themes. |
-| Git traversal | Use disposable Git repos for an ancestor tip, merges, a changed tag at the same HEAD, a malformed ref, and 200 versus 201 commits. Expect partial results to be identified. |
+| History | Verify that graph width follows each row and click the second row. At minimum width with the limit notice, eight lanes and a long ref, measure usable subject space, toggle Full graph and Compact, then scroll to row 200 and select it. Check that adjacent rows meet at the same pixel during fractional scrolling and that lane labels clear the rails. Check rail coordinates and contrast on normal, hover and selected surfaces in both themes. |
+| Git traversal | Use disposable Git repos for an ancestor tip, merges, a changed tag at the same HEAD, a malformed ref, and 200 versus 201 commits. Include unmerged local tips and a branch outside the sample. Verify that every row after HEAD has an incoming rail, merge sides rejoin the mainline, and off-page parents continue to the bottom. Expect partial results to be identified. |
 | Diffs | Check visible rows in both modes, pairing and padding, an insertion of 200,000 lines, no eager split index, mode reuse and invalidation during a repository switch. |
 | Activity | Verify failed refresh overrides earlier success, retry restores activity, clone records the destination, and repository switching restores the correct session. |
 

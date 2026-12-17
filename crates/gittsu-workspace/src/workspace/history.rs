@@ -219,7 +219,13 @@ fn graph_width(row: &GraphRow, space: RowSpace) -> f32 {
     CommitGraphCell::column_width(row.lane_count).min(space.graph)
 }
 
-fn build_graph_cell(row: &GraphRow, space: RowSpace, selected: bool, theme: &Theme) -> Div {
+fn build_graph_cell(
+    index: usize,
+    row: &GraphRow,
+    space: RowSpace,
+    selected: bool,
+    theme: &Theme,
+) -> Div {
     let width = graph_width(row, space);
     let cell = CommitGraphCell::new(
         row.lane,
@@ -238,23 +244,23 @@ fn build_graph_cell(row: &GraphRow, space: RowSpace, selected: bool, theme: &The
         .flex()
         .items_center()
         .flex_shrink_0()
-        .w(px(width))
         .h_full()
-        .overflow_hidden()
-        .child(cell)
+        .child(
+            div()
+                .debug_selector(move || format!("commit-rails-{index}"))
+                .w(px(width))
+                .h_full()
+                .flex_shrink_0()
+                .overflow_x_hidden()
+                .child(cell),
+        )
         .when(outside, |el| {
-            el.relative().child(
+            el.child(
                 div()
-                    .absolute()
-                    .right_0()
-                    .rounded_sm()
+                    .debug_selector(move || format!("commit-lane-label-{index}"))
+                    .flex_shrink_0()
                     .px(px(3.))
                     .text_size(px(theme.typography.caption))
-                    .bg(if selected {
-                        theme.colors.surface_selected
-                    } else {
-                        theme.colors.surface
-                    })
                     .text_color(
                         theme.colors.graph_lanes[row.color_index % theme.colors.graph_lanes.len()],
                     )
@@ -301,7 +307,7 @@ fn render_commit_row(
             })
         })
         .on_click(cx.listener(move |view, _, _, cx| view.select_commit(&commit_id, cx)))
-        .children(graph_row.map(|row| build_graph_cell(row, space, is_selected, theme)))
+        .children(graph_row.map(|row| build_graph_cell(index, row, space, is_selected, theme)))
         .child(render_commit_line(
             index,
             commit,

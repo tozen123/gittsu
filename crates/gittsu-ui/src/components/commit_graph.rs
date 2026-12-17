@@ -15,7 +15,6 @@ pub const GRAPH_PADDING_X: f32 = 6.0;
 const RAIL_STROKE_WIDTH: f32 = 1.5;
 const NODE_RADIUS: f32 = 3.75;
 const MERGE_NODE_RADIUS: f32 = 4.25;
-const NODE_HALO_EXTRA: f32 = 1.5;
 
 /// Active vertical rail continuing straight through a commit row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,16 +98,33 @@ const fn lane_color(theme: &Theme, color_index: usize) -> Hsla {
     palette[color_index % palette.len()]
 }
 
+// Adjacent canvases must agree on a physical pixel boundary even during scrolling.
+fn snap(value: Pixels, scale: f32) -> Pixels {
+    (value * scale).round() / scale
+}
+
+fn rail_bounds(from: Point<Pixels>, to: Point<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let half = px(RAIL_STROKE_WIDTH * 0.5);
+    let left = snap(from.x - half, scale);
+    let right = snap(from.x + half, scale);
+    let top = snap(from.y, scale);
+    Bounds::new(
+        point(left, top),
+        size(right - left, snap(to.y, scale) - top),
+    )
+}
+
 fn stroke_line(from: Point<Pixels>, to: Point<Pixels>, color: Hsla, window: &mut Window) {
-    let mut builder = PathBuilder::stroke(px(RAIL_STROKE_WIDTH));
-    builder.move_to(from);
-    builder.line_to(to);
-    if let Ok(path) = builder.build() {
-        window.paint_path(path, color);
-    }
+    window.paint_quad(fill(rail_bounds(from, to, window.scale_factor()), color));
 }
 
 fn stroke_curve(from: Point<Pixels>, to: Point<Pixels>, color: Hsla, window: &mut Window) {
+    // Finish bends with a straight section shared with the adjoining rail.
+    let inset = px(2.);
+    stroke_line(from, point(from.x, from.y + inset), color, window);
+    stroke_line(point(to.x, to.y - inset), to, color, window);
+    let from = point(from.x, from.y + inset * 0.5);
+    let to = point(to.x, to.y - inset * 0.5);
     let mid_y = (from.y + to.y) * 0.5;
     let mut builder = PathBuilder::stroke(px(RAIL_STROKE_WIDTH));
     builder.move_to(from);
@@ -187,7 +203,6 @@ impl CommitGraphCell {
                     NODE_RADIUS
                 };
 
-                paint_circle(node_center, radius + NODE_HALO_EXTRA, row_bg, window);
                 paint_circle(node_center, radius, node_color, window);
                 if self.is_merge {
                     paint_circle(node_center, (radius - 1.75).max(1.5), row_bg, window);
@@ -203,6 +218,18 @@ impl CommitGraphCell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjoining_rails_share_a_pixel_boundary_at_fractional_scroll_offsets() {
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let at = |y| point(lane_x(px(0.25), 3), px(y));
+            let upper = rail_bounds(at(-12.3), at(11.7), scale);
+            let lower = rail_bounds(at(11.7), at(35.7), scale);
+            assert_eq!(upper.origin.x, lower.origin.x);
+            assert!(upper.size.width * scale >= px(0.99));
+            assert!((upper.bottom() - lower.origin.y).abs() < px(0.001));
+        }
+    }
 
     #[test]
     fn wide_graph_keeps_distinct_rails_inside_the_column() {

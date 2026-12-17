@@ -141,7 +141,11 @@ fn assign_outgoing_edges(
                 .then_some((idx, slot.as_ref().map_or(0, |lane| lane.color_index)))
         });
 
-        if let Some((target_lane, target_color)) = existing {
+        // Keep the mainline straight when a side branch got to its base first.
+        // Both rails then meet at the common ancestor in the leftmost lane.
+        if let Some((target_lane, target_color)) = existing
+            && (parent_index != 0 || target_lane < commit_lane)
+        {
             let edge_color = if parent_index == 0 {
                 commit_color
             } else {
@@ -221,6 +225,17 @@ pub fn build_commit_graph(commits: &[CommitSummary]) -> CommitGraph {
                 }
                 (first_lane, color, true, converging)
             } else {
+                // Continue off-page parents through the connected history, but
+                // do not extend them into a separate tip's history.
+                for slot in &mut active {
+                    if slot
+                        .as_ref()
+                        .is_some_and(|lane| !visible.contains(lane.expected_oid.as_str()))
+                    {
+                        *slot = None;
+                    }
+                }
+                trim_trailing_empty(&mut active);
                 let lane = allocate_lane(&mut active);
                 let color = next_color;
                 next_color = next_color.wrapping_add(1);
@@ -252,17 +267,6 @@ pub fn build_commit_graph(commits: &[CommitSummary]) -> CommitGraph {
         );
         // Before trimming, the slots span both entering and departing edges.
         let lane_count = active.len();
-        // Draw an open half-edge at a history boundary, but never keep waiting
-        // for an absent parent through unrelated rows.
-        for edge in &outgoing {
-            let slot = &mut active[edge.to_lane];
-            if slot
-                .as_ref()
-                .is_some_and(|lane| !visible.contains(lane.expected_oid.as_str()))
-            {
-                *slot = None;
-            }
-        }
         trim_trailing_empty(&mut active);
 
         max_lanes = max_lanes.max(lane_count);
@@ -330,6 +334,22 @@ mod tests {
         assert_eq!(graph.rows()[1].lane_count, 1);
         assert_eq!(graph.rows()[1].lane, 0);
         assert_eq!(graph.rows()[1].pass_through.len(), 0);
+    }
+
+    #[test]
+    fn off_page_merge_parent_continues_through_the_connected_page() {
+        let graph = build_commit_graph(&[
+            make_commit("merge", &["main", "outside"]),
+            make_commit("main", &["older"]),
+            make_commit("older", &["past-limit"]),
+        ]);
+        let side = &graph.rows()[0].outgoing[1];
+        for row in &graph.rows()[1..] {
+            assert!(row.has_incoming);
+            assert_eq!(row.pass_through.len(), 1);
+            assert_eq!(row.pass_through[0].lane, side.to_lane);
+            assert_eq!(row.pass_through[0].color_index, side.color_index);
+        }
     }
 
     #[test]
@@ -401,11 +421,14 @@ mod tests {
         assert_eq!(main_commit.lane, 0);
         assert_eq!(main_commit.pass_through.len(), 1);
         assert_eq!(main_commit.pass_through[0].lane, 1);
-        // main_commit's parent `base` is already expected in lane 1, so it curves into lane 1.
-        assert_eq!(main_commit.outgoing[0].to_lane, 1);
+        assert_eq!(main_commit.outgoing[0].to_lane, 0);
 
         let base = &graph.rows()[3];
-        assert_eq!(base.lane, 1);
+        assert_eq!(base.lane, 0);
+        assert_eq!(base.color_index, merge.color_index);
+        assert_eq!(base.incoming.len(), 1);
+        assert_eq!(base.incoming[0].from_lane, feature.lane);
+        assert_eq!(base.incoming[0].to_lane, base.lane);
         assert!(base.has_incoming);
         assert!(!base.has_outgoing);
     }

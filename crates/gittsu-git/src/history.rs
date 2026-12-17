@@ -1,6 +1,6 @@
 //! Read-only commit history traversal and on-demand commit diff inspection via `gix`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -32,18 +32,15 @@ pub(crate) struct CachedHistory {
 struct RefSnapshot {
     incomplete: bool,
     head_ref: Option<String>,
-    walk_tips: Vec<gix::ObjectId>,
     refs_by_commit: HashMap<gix::ObjectId, Vec<CommitRef>>,
     fingerprint: Vec<(String, gix::ObjectId)>,
 }
 
-fn collect_refs_and_tips(repo: &gix::Repository, head_id: gix::ObjectId) -> RefSnapshot {
+fn collect_refs(repo: &gix::Repository, head_id: gix::ObjectId) -> RefSnapshot {
     let name = repo.head_name();
     let mut incomplete = name.is_err();
     let head_ref = name.ok().flatten().map(|name| name.as_bstr().to_string());
 
-    let mut walk_tips = vec![head_id];
-    let mut seen = HashSet::from([head_id]);
     let mut refs_by_commit: HashMap<gix::ObjectId, Vec<CommitRef>> = HashMap::new();
     let mut fingerprint: Vec<(String, gix::ObjectId)> = Vec::new();
 
@@ -73,9 +70,6 @@ fn collect_refs_and_tips(repo: &gix::Repository, head_id: gix::ObjectId) -> RefS
             let oid = peeled.detach();
 
             let commit_ref = if let Some(branch) = full_name.strip_prefix("refs/heads/") {
-                if seen.insert(oid) {
-                    walk_tips.push(oid);
-                }
                 let kind = if head_ref.as_deref() == Some(full_name.as_str()) {
                     CommitRefKind::Head
                 } else {
@@ -117,7 +111,6 @@ fn collect_refs_and_tips(repo: &gix::Repository, head_id: gix::ObjectId) -> RefS
     RefSnapshot {
         incomplete,
         head_ref,
-        walk_tips,
         refs_by_commit,
         fingerprint,
     }
@@ -129,7 +122,7 @@ pub(crate) fn cached_history(
     cache: &std::sync::Mutex<Option<CachedHistory>>,
 ) -> CommitHistory {
     let head = repo.head().ok().and_then(|h| h.id().map(gix::Id::detach));
-    let snapshot = head.map(|id| collect_refs_and_tips(repo, id));
+    let snapshot = head.map(|id| collect_refs(repo, id));
 
     if let (Some(id), Some(ref_snap)) = (head, snapshot.as_ref())
         && !ref_snap.incomplete
@@ -165,7 +158,7 @@ pub(crate) fn cached_history(
     }
 }
 
-/// Loads recent commit summaries reachable from `HEAD` and local branches in strictly read-only mode.
+/// Loads recent commit summaries reachable from `HEAD` through all parents in strictly read-only mode.
 ///
 /// Unborn branches return an empty [`CommitHistory::Available`] list cleanly.
 ///
@@ -193,10 +186,15 @@ fn load_commit_history_with_refs(
         return Ok((CommitHistory::Available(Arc::from(Vec::new())), None));
     };
 
-    let mut ref_snap = precomputed.unwrap_or_else(|| collect_refs_and_tips(repo, head_id.detach()));
+    let mut ref_snap = precomputed.unwrap_or_else(|| collect_refs(repo, head_id.detach()));
 
+    // Other local tips are labels. Seeding them here can exhaust the bounded
+    // sample before even the first few parents of HEAD have been visited.
     let walk = repo
-        .rev_walk(ref_snap.walk_tips.iter().copied())
+        .rev_walk([head_id.detach()])
+        .sorting(gix::revision::walk::Sorting::ByCommitTime(
+            gix::traverse::commit::simple::CommitTimeOrder::NewestFirst,
+        ))
         .all()
         .map_err(|err| GitError::BackendFailure {
             message: "Failed to initialize commit history traversal.".to_owned(),
@@ -270,7 +268,7 @@ fn load_commit_history_with_refs(
     Ok((history, Some(ref_snap)))
 }
 
-// Walk order is only a tie breaker. A branch tip may also be another tip's ancestor.
+// Commit timestamps alone cannot guarantee child-before-parent order.
 // Sort the bounded visible subgraph without traversing the entire repository.
 fn order_history(commits: Vec<CommitSummary>) -> Result<Arc<[CommitSummary]>, GitError> {
     let indices: HashMap<_, _> = commits
@@ -290,7 +288,7 @@ fn order_history(commits: Vec<CommitSummary>) -> Result<Arc<[CommitSummary]>, Gi
                 .collect()
         })
         .collect();
-    // Follow newly unlocked parents before unrelated tips, visiting merge sides first.
+    // Visit ready merge sides before resuming the first-parent line.
     let mut ready: Vec<_> = children
         .iter()
         .enumerate()

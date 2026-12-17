@@ -528,6 +528,10 @@ fn commit_history_populates_parents_refs_and_multi_lane_merge_graph() -> Result<
 
     repo.git(&["merge", "--no-ff", "feature", "-m", "merge feature"]);
     repo.git(&["tag", "v1.0"]);
+    repo.git(&["checkout", "-b", "unmerged", "HEAD~1"]);
+    repo.write_file("other.txt", "other");
+    repo.commit_all("unrelated work");
+    repo.git(&["checkout", "main"]);
 
     let backend = GixGitBackend::new();
     let summary = backend.discover_repository(repo.path())?;
@@ -555,6 +559,8 @@ fn commit_history_populates_parents_refs_and_multi_lane_merge_graph() -> Result<
     let graph = gittsu_core::build_commit_graph(commits);
     assert_eq!(graph.len(), 4);
     assert!(graph.max_lanes() >= 2);
+    assert!(graph.rows()[1..].iter().all(|row| row.has_incoming));
+    assert_eq!(graph.rows()[3].lane, 0);
     Ok(())
 }
 
@@ -623,9 +629,20 @@ fn history_limit_is_visible_only_when_another_commit_exists() -> Result<(), GitE
     assert!(matches!(exact.history, CommitHistory::Available(_)));
     repo.write_file("next", "next");
     repo.commit_all("next");
+    // Stale local tips must not displace HEAD's ancestry in a capped walk.
+    repo.git(&["branch", "old", "HEAD~200"]);
+    repo.git(&["branch", "recent", "HEAD~2"]);
     let more = backend.load_snapshot(&summary)?;
     assert_eq!(more.history.commits().len(), 200);
     assert!(matches!(more.history, CommitHistory::Partial { .. }));
+    let commits = more.history.commits();
+    assert!(commits[2].refs.iter().any(|label| label.name == "recent"));
+    for pair in commits.windows(2) {
+        assert_eq!(pair[0].parents[0], pair[1].id);
+    }
+    let graph = gittsu_core::build_commit_graph(commits);
+    assert_eq!(graph.max_lanes(), 1);
+    assert!(graph.rows()[1..].iter().all(|row| row.has_incoming));
     Ok(())
 }
 

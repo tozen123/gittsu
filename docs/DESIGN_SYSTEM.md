@@ -195,9 +195,11 @@ Unified diff layout designed for long reading sessions:
 
 ## History sidebar
 
-Each 24 px row places the subject beside its own graph, followed by the author when space permits and one reference badge with a count of additional labels. Keep lane centers 11 px apart in both themes. A ring marks a merge.
+History follows the checked-out commit and its ancestors, including merged branches. Switch branches to see commits exclusive to another branch. Keep the first-parent line on the left and join side lanes at their common ancestor. Continue rails to parents outside the 200-commit window through the bottom of the connected graph.
 
-Compact mode limits the graph to 40% of the sidebar and clips between lanes. A colored lane number identifies a node beyond the visible area. **Full graph** exposes all lanes with horizontal scrolling. **Compact** restores the default layout. Keep the list usable below the toggle and any incomplete-history notice. Empty, unavailable and partial history have separate presentations.
+Each 24 px row places the subject beside its own graph, followed by the author when space permits and one reference badge with a count of additional labels. Keep lane centers 11 px apart in both themes. A hollow center marks a merge. Rails meet the node edge directly. Align adjoining segments to the same physical pixel boundary at every display scale.
+
+Compact mode limits the graph to 40% of the sidebar and clips between lanes. A colored lane number beside the graph identifies a node beyond the visible area. Keep this label outside the rails. **Full graph** exposes all lanes with horizontal scrolling. **Compact** restores the default layout. Keep the list usable below the toggle and any incomplete-history notice. Empty, unavailable and partial history have separate presentations.
 
 ## Split diff
 

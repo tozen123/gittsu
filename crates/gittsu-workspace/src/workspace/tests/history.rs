@@ -77,7 +77,10 @@ fn capped_wide_history_keeps_a_clickable_viewport_and_reuses_geometry(cx: &mut T
         kind: CommitRefKind::Head,
         name: "feature/a-very-long-branch-name".into(),
     }]);
-    commits[0].parents = (1..=8).map(|i| format!("commit-{i}")).collect();
+    commits[0].parents = [1, 3, 4, 5, 6, 7, 8, 2]
+        .into_iter()
+        .map(|i| format!("commit-{i}"))
+        .collect();
     snapshot.history = CommitHistory::Partial {
         commits: commits.into(),
         reason: "Showing 200 commits".into(),
@@ -99,6 +102,12 @@ fn capped_wide_history_keeps_a_clickable_viewport_and_reuses_geometry(cx: &mut T
     let subject = cx.debug_bounds("commit-subject-1").expect("subject");
     assert!(subject.size.width >= px(64.));
     assert!(subject.origin.x + subject.size.width <= viewport.origin.x + viewport.size.width);
+    let rails = cx.debug_bounds("commit-rails-1").expect("first rails");
+    let next = cx.debug_bounds("commit-rails-2").expect("continuing rails");
+    let marker = cx.debug_bounds("commit-lane-label-2").expect("hidden lane");
+    assert_eq!(rails.bottom(), next.origin.y);
+    assert_eq!(rails.origin.x, next.origin.x);
+    assert!(marker.origin.x >= next.right());
     click(cx, "history-layout");
     let expanded = cx.debug_bounds("commit-row-1").expect("expanded row");
     assert!(expanded.size.width > viewport.size.width);
