@@ -32,6 +32,11 @@ impl WorkspaceView {
         let backend = Arc::clone(&self.backend);
         self.dismiss_dialog(cx);
 
+        let previous = self
+            .state
+            .snapshot()
+            .filter(|s| s.summary.id == target_id)
+            .map(|s| (s.history.clone(), Arc::clone(&self.cached_commit_graph)));
         self.state.begin_load(same_repository);
         if !same_repository {
             self.clear_diff_cache();
@@ -56,7 +61,15 @@ impl WorkspaceView {
                         Err(_) => target_repo.clone(),
                     };
                     let snapshot = backend.load_snapshot(&discovered)?;
-                    Ok(snapshot)
+                    let graph = previous
+                        .and_then(|(history, graph)| {
+                            std::ptr::eq(history.commits(), snapshot.history.commits())
+                                .then_some(graph)
+                        })
+                        .unwrap_or_else(|| {
+                            Arc::new(build_commit_graph(snapshot.history.commits()))
+                        });
+                    Ok((snapshot, graph))
                 })
                 .await;
 
@@ -70,11 +83,11 @@ impl WorkspaceView {
 
     /// Applies an asynchronous background load result only if both repository identity
     /// and request generation still match the active session.
-    pub fn apply_background_result(
+    pub(super) fn apply_background_result(
         &mut self,
         repo_id: &RepositoryId,
         generation: u64,
-        result: Result<RepositorySnapshot, GitError>,
+        result: Result<(RepositorySnapshot, Arc<CommitGraph>), GitError>,
         cx: &mut Context<Self>,
     ) {
         if generation != self.request_generation || self.active_repo_id.as_ref() != Some(repo_id) {
@@ -86,9 +99,9 @@ impl WorkspaceView {
             return;
         }
 
-        let result = result.and_then(|snapshot| {
+        let result = result.and_then(|(snapshot, graph)| {
             if &snapshot.summary.id == repo_id {
-                Ok(snapshot)
+                Ok((snapshot, graph))
             } else {
                 Err(GitError::BackendFailure {
                     message: "Repository identity changed while loading. Reopen the repository."
@@ -98,7 +111,7 @@ impl WorkspaceView {
             }
         });
         match result {
-            Ok(snapshot) => {
+            Ok((snapshot, graph)) => {
                 if let Some(entry) = self
                     .repositories
                     .iter_mut()
@@ -116,7 +129,7 @@ impl WorkspaceView {
                     self.persist(move || record(&path), cx);
                 }
                 let snapshot_id = snapshot.summary.id.clone();
-                self.cached_commit_graph = Arc::new(build_commit_graph(snapshot.history.commits()));
+                self.cached_commit_graph = graph;
                 self.state.apply_snapshot(snapshot);
                 if self.manual_refresh_generation == Some(generation) {
                     self.manual_refresh_generation = None;

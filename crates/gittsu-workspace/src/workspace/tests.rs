@@ -350,10 +350,20 @@ fn stale_background_response_from_previous_repo_is_discarded(cx: &mut TestAppCon
     assert_eq!(beta_calls.load(Ordering::SeqCst), 1);
 
     view.update(cx, |ws, cx| {
-        ws.apply_background_result(&alpha.summary.id, stale_generation, Ok(alpha.clone()), cx);
+        ws.apply_background_result(
+            &alpha.summary.id,
+            stale_generation,
+            Ok((alpha.clone(), Arc::default())),
+            cx,
+        );
     });
     view.update(cx, |ws, cx| {
-        ws.apply_background_result(&alpha.summary.id, active_generation, Ok(alpha.clone()), cx);
+        ws.apply_background_result(
+            &alpha.summary.id,
+            active_generation,
+            Ok((alpha.clone(), Arc::default())),
+            cx,
+        );
     });
 
     cx.read(|cx| {
@@ -516,7 +526,7 @@ fn loads_pending_file_and_commit_diffs_on_demand_and_records_opened_repo(cx: &mu
         ws.apply_background_result(
             &old.summary.id.clone(),
             ws.request_generation() - 1,
-            Ok(old),
+            Ok((old, Arc::default())),
             cx,
         );
     });
@@ -1371,7 +1381,12 @@ fn mismatched_snapshot_never_becomes_a_command_target(cx: &mut TestAppContext) {
         .expect("other");
     let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
     view.update(cx, |ws, cx| {
-        ws.apply_background_result(&first, ws.request_generation(), Ok(second), cx);
+        ws.apply_background_result(
+            &first,
+            ws.request_generation(),
+            Ok((second, Arc::default())),
+            cx,
+        );
         assert!(matches!(ws.state.load_state(), LoadState::Failed(_)));
         assert!(!ws.stage_paths(vec!["a".into()], cx));
     });
@@ -1510,4 +1525,53 @@ fn history_tab_precomputes_and_renders_commit_network_graph(cx: &mut TestAppCont
         assert_eq!(graph.max_lanes(), 2);
         assert!(graph.rows()[0].is_merge);
     });
+}
+
+#[gpui::test]
+fn capped_wide_history_keeps_a_clickable_viewport_and_reuses_geometry(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snapshot = backend
+        .load_snapshot(&backend.repositories()[0])
+        .expect("fixture");
+    let base = &snapshot.history.commits()[0];
+    let mut commits: Vec<_> = (0..200)
+        .map(|i| CommitSummary {
+            id: format!("commit-{i}"),
+            parents: Arc::from([]),
+            ..base.clone()
+        })
+        .collect();
+    commits[0].parents = (1..=8).map(|i| format!("commit-{i}")).collect();
+    snapshot.history = CommitHistory::Partial {
+        commits: commits.into(),
+        reason: "Showing 200 commits".into(),
+    };
+    backend.insert_snapshot(snapshot);
+    let (view, _, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    view.update(cx, |ws, cx| {
+        ws.sidebar_width = ControlMetrics::SIDEBAR_MIN_WIDTH;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, "sidebar-tab-history");
+    let notice = cx.debug_bounds("history-limit").expect("limit notice");
+    let viewport = cx.debug_bounds("history-viewport").expect("viewport");
+    let row = cx.debug_bounds("commit-row-1").expect("row");
+    assert!(viewport.size.height > row.size.height);
+    assert!(row.size.width > viewport.size.width);
+    assert!(row.origin.y >= notice.origin.y + notice.size.height);
+    cx.simulate_click(
+        gpui::point(viewport.center().x, row.center().y),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    let before = cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.state.selected_commit(), Some("commit-1"));
+        assert_eq!(ws.commit_graph().max_lanes(), 8);
+        Arc::clone(&ws.cached_commit_graph)
+    });
+    view.update(cx, WorkspaceView::refresh);
+    cx.run_until_parked();
+    cx.read(|cx| assert!(Arc::ptr_eq(&before, &view.read(cx).cached_commit_graph)));
 }

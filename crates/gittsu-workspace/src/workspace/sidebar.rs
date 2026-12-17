@@ -108,7 +108,7 @@ impl WorkspaceView {
         let theme = self.theme;
 
         if self.state.load_state().is_loading() && self.state.snapshot().is_none() {
-            return LoadingState::new("Loading changes", "Inspecting repository status…", theme)
+            return LoadingState::new("Loading changes", "Inspecting repository statusâ€¦", theme)
                 .into_any_element();
         }
 
@@ -240,7 +240,7 @@ impl WorkspaceView {
                 IconButton::new(
                     "changes-discard-all",
                     Icon::Trash2,
-                    "Discard all working-tree changes…",
+                    "Discard all working-tree changesâ€¦",
                     theme,
                 )
                 .disabled(blocked || !has_unstaged)
@@ -254,7 +254,7 @@ impl WorkspaceView {
         let theme = self.theme;
 
         if self.state.load_state().is_loading() && self.state.snapshot().is_none() {
-            return LoadingState::new("Loading history", "Reading commit summaries…", theme)
+            return LoadingState::new("Loading history", "Reading commit summariesâ€¦", theme)
                 .into_any_element();
         }
 
@@ -287,70 +287,93 @@ impl WorkspaceView {
                 theme,
             )
             .into_any_element(),
-            CommitHistory::Available(commits) | CommitHistory::Partial { commits, .. } => {
-                let count = commits.len();
-                let list = uniform_list(
-                    "commit-history-list",
-                    count,
-                    cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
-                        let Some(snapshot) = this.state.snapshot() else {
-                            return Vec::new();
-                        };
-                        let commits = snapshot.history.commits();
-                        let selected_id = this.state.selected_commit();
-                        let theme = this.theme;
-                        let max_lanes = this.cached_commit_graph.max_lanes();
-
-                        range
-                            .filter_map(|ix| {
-                                let commit = commits.get(ix)?;
-                                let graph_row = this.cached_commit_graph.get(ix);
-                                let is_selected = selected_id == Some(commit.id.as_str());
-                                Some(render_commit_row(
-                                    ix,
-                                    commit,
-                                    graph_row,
-                                    max_lanes,
-                                    is_selected,
-                                    &theme,
-                                    cx,
-                                ))
-                            })
-                            .collect()
-                    }),
-                )
-                .track_scroll(&self.commits_scroll_handle)
-                .flex_1()
-                .min_h_0()
-                .w_full();
-                // The sidebar slot is a block. Give the virtual list a definite viewport
-                // and reserve space for the optional history limit notice.
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .when_some(
-                        match &snapshot.history {
-                            CommitHistory::Partial { reason, .. } => Some(reason.clone()),
-                            _ => None,
-                        },
-                        |el, reason| {
-                            el.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(theme.typography.caption))
-                                    .p(px(Spacing::SM))
-                                    .debug_selector(|| "history-limit".to_owned())
-                                    .child(reason),
-                            )
-                        },
-                    )
-                    .child(list)
-                    .into_any_element()
-            }
+            CommitHistory::Available(commits) => self
+                .render_history_rows(commits.len(), None, cx)
+                .into_any_element(),
+            CommitHistory::Partial { commits, reason } => self
+                .render_history_rows(commits.len(), Some(reason.clone()), cx)
+                .into_any_element(),
         }
     }
+    fn render_history_rows(
+        &self,
+        count: usize,
+        reason: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = self.theme;
+        let min_width = CommitGraphCell::column_width(self.cached_commit_graph.max_lanes()) + 160.0;
+        let wide = min_width > self.sidebar_width - 1.0;
+        let list = uniform_list(
+            "commit-history-list",
+            count,
+            cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                let Some(snapshot) = this.state.snapshot() else {
+                    return Vec::new();
+                };
+                let commits = snapshot.history.commits();
+                let selected_id = this.state.selected_commit();
+                let theme = this.theme;
+                let max_lanes = this.cached_commit_graph.max_lanes();
 
+                range
+                    .filter_map(|ix| {
+                        let commit = commits.get(ix)?;
+                        let graph_row = this.cached_commit_graph.get(ix);
+                        let is_selected = selected_id == Some(commit.id.as_str());
+                        Some(render_commit_row(
+                            ix,
+                            commit,
+                            graph_row,
+                            max_lanes,
+                            is_selected,
+                            &theme,
+                            cx,
+                        ))
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&self.commits_scroll_handle)
+        .size_full()
+        .min_w(px(min_width));
+        // The sidebar slot is a block. Give the virtual list a definite viewport
+        // and reserve space for the optional history limit notice.
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when_some(reason, |el, reason| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(theme.typography.caption))
+                        .p(px(Spacing::SM))
+                        .debug_selector(|| "history-limit".to_owned())
+                        .child(reason),
+                )
+            })
+            .when(wide, |el| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(theme.typography.caption))
+                        .text_color(theme.colors.text_muted)
+                        .px(px(Spacing::SM))
+                        .child("Scroll sideways for more lanes"),
+                )
+            })
+            .child(
+                div()
+                    .id("history-viewport")
+                    .debug_selector(|| "history-viewport".to_owned())
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_x_scroll()
+                    .child(list),
+            )
+    }
     fn render_commit_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let colors = theme.colors;
@@ -363,7 +386,7 @@ impl WorkspaceView {
         let blocker = self.commit_blocker(cx);
         let committing = self.running_operation_kind() == Some(OperationKind::Commit);
         let label = if committing {
-            "Committing…".to_owned()
+            "Committingâ€¦".to_owned()
         } else if staged == 0 {
             format!("Commit to {branch_name}")
         } else {

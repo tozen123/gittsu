@@ -11,8 +11,6 @@ use crate::theme::{ControlMetrics, Theme};
 pub const GRAPH_LANE_WIDTH: f32 = 14.0;
 /// Left and right horizontal inset inside the graph column.
 pub const GRAPH_PADDING_X: f32 = 8.0;
-/// Maximum number of swimlanes rendered before clamping width so commit text remains readable.
-pub const GRAPH_MAX_VISIBLE_LANES: usize = 6;
 
 const RAIL_STROKE_WIDTH: f32 = 1.75;
 const NODE_RADIUS: f32 = 3.75;
@@ -104,15 +102,13 @@ impl CommitGraphCell {
     /// Computes the logical pixel width of the graph column for `max_lanes`.
     #[must_use]
     pub fn column_width(max_lanes: usize) -> f32 {
-        let clamped = max_lanes.clamp(1, GRAPH_MAX_VISIBLE_LANES);
-        let lanes = f32::from(u8::try_from(clamped).unwrap_or(1));
+        let lanes = f32::from(u16::try_from(max_lanes.max(1)).unwrap_or(u16::MAX));
         GRAPH_PADDING_X.mul_add(2.0, lanes * GRAPH_LANE_WIDTH)
     }
 }
 
 fn lane_x(origin_x: Pixels, lane: usize) -> Pixels {
-    let clamped = lane.min(GRAPH_MAX_VISIBLE_LANES.saturating_sub(1));
-    let lane_f32 = f32::from(u8::try_from(clamped).unwrap_or(0));
+    let lane_f32 = f32::from(u16::try_from(lane).unwrap_or(u16::MAX));
     origin_x + px(GRAPH_PADDING_X + (lane_f32 + 0.5) * GRAPH_LANE_WIDTH)
 }
 
@@ -218,5 +214,18 @@ impl RenderOnce for CommitGraphCell {
         .flex_shrink_0()
         .w(px(width))
         .h(px(ControlMetrics::COMMIT_ROW_HEIGHT))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_graph_keeps_distinct_rails_inside_the_column() {
+        for i in 1..12 {
+            assert!(lane_x(px(0.), i) > lane_x(px(0.), i - 1));
+            assert!(lane_x(px(0.), i) < px(CommitGraphCell::column_width(12)));
+        }
     }
 }

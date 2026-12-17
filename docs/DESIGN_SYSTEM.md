@@ -192,3 +192,7 @@ Unified diff layout designed for long reading sessions:
 - The application uses installed monospace fonts with a platform fallback. See [performance measurements](PERFORMANCE.md) for results and limits.
 - **Single accent family:** The sky-blue accent is used for interactive chrome, and muted sage/ochre/brick strictly for Git semantics. This prevents visual noise while keeping large diffs scannable. The bright `#3BB4DB` fill always carries dark `accent_foreground` text, because white text on it would fall below 3:1 contrast.
 - **System appearance through GPUI instead of a platform watcher:** `window.appearance()` and `observe_window_appearance` already report the OS light/dark setting on every platform, so no registry or listener code is needed in `gittsu-platform`.
+
+## History sidebar
+
+Each commit row reserves a fixed-height canvas and a text column. Keep one distinct x coordinate per lane in both themes. A ring marks a merge. A wide graph scrolls horizontally with the commit text. The viewport retains its height under the overflow hint and incomplete-history notice. Reference badges show the first two labels and the remaining count. Empty, unavailable and partial history have separate presentations.
