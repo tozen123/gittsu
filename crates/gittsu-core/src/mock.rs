@@ -239,12 +239,14 @@ fn build_active_fixture() -> RepositorySnapshot {
     ];
 
     RepositorySnapshot {
+        commit_review: Some(crate::CommitReview([0; 32])),
         summary,
         branch: BranchInfo {
             push_target: Some(crate::PushTarget {
                 remote: "origin".to_owned(),
                 branch: "main".to_owned(),
                 outgoing: Some(1),
+                tracking: crate::Tracking::Known,
                 fingerprint: [0; 32],
             }),
             ..BranchInfo::named("main", Some("origin/main".to_owned()), 1, 0)
@@ -256,6 +258,7 @@ fn build_active_fixture() -> RepositorySnapshot {
 
 fn build_clean_fixture() -> RepositorySnapshot {
     RepositorySnapshot {
+        commit_review: Some(crate::CommitReview([0; 32])),
         summary: RepositorySummary {
             id: RepositoryId::new("test:clean"),
             name: "clean-repo".to_owned(),
@@ -448,6 +451,7 @@ impl GitOperations for MockGitOperations {
     fn commit(
         &self,
         repo: &RepositorySummary,
+        _review: crate::CommitReview,
         message: &CommitMessage,
         ctx: &OperationContext,
     ) -> Result<CommitOutcome, GitError> {

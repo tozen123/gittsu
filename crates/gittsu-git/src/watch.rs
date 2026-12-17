@@ -13,7 +13,9 @@ use crate::GixGitBackend;
 
 const QUIET: Duration = Duration::from_millis(150);
 const DEADLINE: Duration = Duration::from_millis(900);
-const MAX_PATHS: usize = 256;
+const FILTER_CHUNK: usize = 256;
+// Bounded slack while the worker checks a chunk against Git's ignore rules.
+const MAX_PATHS: usize = FILTER_CHUNK * 16;
 
 struct Roots {
     work: PathBuf,
@@ -45,6 +47,11 @@ impl Roots {
             } else if let Ok(rel) = path.strip_prefix(&self.work) {
                 if rel.as_os_str().is_empty()
                     || rel == Path::new(".git")
+                    || rel.file_name().is_some_and(|name| {
+                        name.as_encoded_bytes()
+                            .eq_ignore_ascii_case(b".gitattributes")
+                            || name.as_encoded_bytes().eq_ignore_ascii_case(b".gitignore")
+                    })
                     || batch.paths.len() >= MAX_PATHS
                 {
                     batch.full = true;
@@ -74,6 +81,9 @@ impl Batch {
         if self.full || self.failed {
             return Some(true);
         }
+        if self.paths.is_empty() {
+            return Some(false);
+        }
         let (repo, _) = GixGitBackend::open_worktree_repo(root).ok()?;
         let index = repo.index_or_empty().ok()?;
         let mut ignores = repo
@@ -85,10 +95,7 @@ impl Batch {
             .ok()?;
         for path in &self.paths {
             let key = crate::review::git_path(path).ok()?;
-            if path
-                .file_name()
-                .is_some_and(|file| file == ".gitignore" || file == ".gitattributes")
-                || index.entry_by_path(key.as_bstr()).is_some()
+            if index.entry_by_path(key.as_bstr()).is_some()
                 || index.path_is_directory(key.as_bstr())
             {
                 return Some(true);
@@ -176,6 +183,7 @@ pub(super) fn subscribe(path: &Path, changed: ChangeSignal) -> Result<Repository
         .spawn(move || {
             while rx.recv().is_ok() {
                 let start = Instant::now();
+                let mut dirty_at = None;
                 loop {
                     if stopped.load(Ordering::Acquire) {
                         return;
@@ -183,6 +191,21 @@ pub(super) fn subscribe(path: &Path, changed: ChangeSignal) -> Result<Repository
                     let wait = QUIET.min(DEADLINE.saturating_sub(start.elapsed()));
                     if wait.is_zero() || rx.recv_timeout(wait).is_err() {
                         break;
+                    }
+                    // Drain large build bursts before the bounded queue loses detail.
+                    // Never hold the native callback lock while consulting the index.
+                    let chunk = {
+                        let mut state = batch.lock().unwrap_or_else(PoisonError::into_inner);
+                        if !state.full && !state.failed && state.paths.len() >= FILTER_CHUNK {
+                            Some(std::mem::take(&mut *state))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(chunk) = chunk
+                        && chunk.relevant(&work).unwrap_or(true)
+                    {
+                        dirty_at = chunk.last_event;
                     }
                 }
                 let current = {
@@ -193,8 +216,16 @@ pub(super) fn subscribe(path: &Path, changed: ChangeSignal) -> Result<Repository
                     let _ = rx.try_recv();
                     std::mem::take(&mut *state)
                 };
-                if current.relevant(&work).unwrap_or(true) {
-                    changed(current.last_event.unwrap_or_else(Instant::now));
+                let relevant = current.relevant(&work);
+                if dirty_at.is_some() || relevant.unwrap_or(true) {
+                    let at = current.last_event.or(dirty_at).unwrap_or_else(Instant::now);
+                    let paths = (relevant.is_some()
+                        && dirty_at.is_none()
+                        && !current.full
+                        && !current.failed
+                        && !current.paths.is_empty())
+                    .then(|| current.paths.into_iter().collect());
+                    changed(gittsu_core::ChangeHint { at, paths });
                 }
                 if current.failed {
                     break;
@@ -204,4 +235,40 @@ pub(super) fn subscribe(path: &Path, changed: ChangeSignal) -> Result<Repository
         })
         .map_err(unavailable)?;
     Ok(Box::new(subscription))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_and_lost_events_force_unscoped_refresh() {
+        let roots = Roots {
+            work: "root".into(),
+            git: "root/.git".into(),
+            common: "root/.git".into(),
+        };
+        for path in [
+            ".git/index",
+            "src/.gitattributes",
+            ".gitignore",
+            ".git/HEAD",
+        ] {
+            let mut batch = Batch::default();
+            assert!(roots.record(&mut batch, Event::default().add_path(roots.work.join(path))));
+            assert!(batch.full);
+        }
+        let mut batch = Batch::default();
+        assert!(roots.record(&mut batch, Event::default()));
+        assert!(batch.full);
+        let mut batch = Batch::default();
+        for i in 0..=MAX_PATHS {
+            roots.record(
+                &mut batch,
+                Event::default().add_path(roots.work.join(i.to_string())),
+            );
+        }
+        assert!(batch.full);
+        assert_eq!(batch.paths.len(), MAX_PATHS);
+    }
 }

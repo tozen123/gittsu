@@ -63,6 +63,13 @@ gittsu follows strict Rust systems engineering practices focused on correctness,
 
 Keep native watcher dependencies in the Git adapter. Never do Git reads in an OS notification callback. Bound both event storage and the number of pending UI refreshes. Record the source event time before batching. During continuous activity, use a deadline to avoid starving the view. Prefer a fresh snapshot whenever an event is ambiguous. Test idle behavior, lost notifications, overlapping work, delayed delivery and repository switches before changing scheduling.
 
+## Milestone 0.4.2 review criteria
+
+- Distinguish user-selected discovery paths from accepted roots at each call site. Trace a reviewed commit from snapshot through the operation trait to the final Git check. Reject missing evidence. Review success, refusal and uncertain completion separately.
+- Name the ref and direction behind every sync count. Test action selection, visible labels and the actual command target together.
+- Extract Git actions by feature in a behavior-preserving step. Keep one lifecycle implementation and run the same workflow tests before and after extraction. Include nested modules in architecture checks.
+- For each skipped read explain what proves its inputs unchanged. Test coalescing, loss of detail and stale completions. Count actual snapshot and diff requests separately.
+
 ## Definition of done
 
 For every defect add a regression that fails for the old behavior. Exercise the refused action and assert what stayed unchanged, including repository identity and bytes where relevant. Use controlled completion order or observable signals instead of guessed sleeps. Cover a successful retry with a fresh review where appropriate.

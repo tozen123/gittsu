@@ -89,6 +89,17 @@ Exercise GPUI controls through their actual click or keyboard paths. Inspect bou
 
 Use disposable directories and local remotes. Keep mutations out of the developer checkout. Use synchronization or observable state with a timeout for races. A regression must assert the desired final state and the data that must remain untouched.
 
+#### Milestone 0.4.2 acceptance matrix
+
+| Scenario | Required evidence |
+| --- | --- |
+| Root loss | Open a subfolder of a nested repository, then move its Git metadata aside. Refresh, reopen from recents, request details, subscribe and attempt writes. Require errors and unchanged parent HEAD, index and file bytes. Restore metadata and retry. Include a linked worktree. |
+| Stale commit | After snapshot acceptance separately change the tip, switch branches at the same tip and restage different bytes under identical status flags. Include unborn HEAD. Submit through the button and shortcut. Assert no extra commit, unchanged external index and preserved draft. Refresh, review and retry once. |
+| Completion | Switch repositories or edit the message during submission. Exercise hook refusal, late cancellation and failed ID lookup after success. Check actual history, notice, draft revisions and refresh target. |
+| Fork | Use local upstream and fork remotes. Cover upstream ahead with fork current, upstream current with fork behind, both directions pending, different branch names, missing refs and capped comparisons. Verify toolbar action, pill, status text and destination. Check untouched refs after a push. |
+| Action lifecycle | Drive stage, unstage, hunk, discard, commit, branch, sync and clone through workspace controls. Check duplicate submission, cancellation until completion, stale dialog results and recovery after errors. Assert recorded calls and resulting selection, focus and notices. |
+| Watch and diff | Exceed 256 ignored paths without notification loss and expect no extra snapshot. Mix in a tracked path under an ignored directory and require refresh. Count diff loads for unrelated edits, same-status selected rewrites, rename, metadata, overflow, manual refresh and writes. Queue events during a read and switch selection before completion. |
+
 ### 5. Architecture and automation
 
 The [architecture suite](../crates/gittsu-app/tests/architecture.rs) checks normal and build dependency edges, inherited workspace lints, recursive feature colors and subprocess placement. It confirms nested workspace modules are included and checks presentation-only panes for direct projection, task and I/O calls. These textual checks cannot prove that every render function is pure.
@@ -108,7 +119,9 @@ CI also builds public docs with `RUSTDOCFLAGS=-D warnings`. Independent jobs che
 
 ### 6. Desktop and performance checks
 
-Run `./scripts/smoke.ps1` on Windows after the release build, or request a manual CI run. The script builds an isolated profile and a disposable repository with 500 untracked files, starts the app with a timer, requires a workspace frame callback and a loaded repository frame callback, then checks the recorded recent path. The script cleans up its own temporary directory. Use `-Files 10000 -DelayMs 10000` for a larger run. A graphical desktop and working GPUI renderer are required.
+Run `./scripts/smoke.ps1` on Windows after the release build, or request a manual CI run. The default fixture uses an isolated profile and 500 untracked files. Use `-Files 10000 -DelayMs 10000` for a larger run. A graphical desktop and working GPUI renderer are required.
+
+For 0.4.2 require a bounded successful exit and the correct recorded recent path in both modes. The visible run must fail if either the first workspace or loaded repository frame callback is absent. Run `./scripts/smoke.ps1 -Hidden -LiveChanges -DelayMs 7000` separately. A hidden window may receive no frame callbacks. Require the live snapshot change and report unavailable frame evidence explicitly. Keep the visible run as a separate gate.
 
 Run `./scripts/smoke.ps1 -LiveChanges -DelayMs 7000` to edit a new file 50 times after the initial repository opens. The check reads the app's debug snapshot counts and requires the added file to appear without a refresh action. Record the number of reads including startup. This checks the native event path. The live_refresh integration test creates two files in a real temporary checkout, clicks the second row and checks the updated diff after an external rewrite. Headless GPUI tests verify acceptance, selection and draft behavior.
 

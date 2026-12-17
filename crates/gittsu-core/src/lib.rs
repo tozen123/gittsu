@@ -13,13 +13,13 @@ pub mod state;
 #[cfg(any(feature = "test-support", test))]
 pub mod mock;
 
-pub use backend::{ChangeSignal, GitBackend, RepositoryWatch};
+pub use backend::{ChangeHint, ChangeSignal, GitBackend, RepositoryWatch};
 pub use error::GitError;
 pub use graph::{CommitGraph, GraphEdge, GraphLane, GraphRow, build_commit_graph};
 pub use model::{
-    BranchInfo, BranchState, CommitDetail, CommitHistory, CommitRef, CommitRefKind, CommitSummary,
-    DiffHunk, DiffLine, DiffLineKind, FileChange, FileDiff, FileStatus, PushTarget, RepositoryId,
-    RepositorySnapshot, RepositorySummary, SyncAction, Tracking,
+    BranchInfo, BranchState, CommitDetail, CommitHistory, CommitRef, CommitRefKind, CommitReview,
+    CommitSummary, DiffHunk, DiffLine, DiffLineKind, FileChange, FileDiff, FileStatus, PushTarget,
+    RepositoryId, RepositorySnapshot, RepositorySummary, SyncAction, Tracking,
 };
 pub use operations::{
     BranchKind, BranchSummary, CancellationToken, CommitMessage, CommitOutcome, DiffSide,

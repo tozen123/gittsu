@@ -6,7 +6,7 @@
 GPU-rendered with GPUI, written in Rust, one small executable.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.4.1-3bb4db" alt="Version 0.4.1">
+  <img src="https://img.shields.io/badge/version-0.4.2-3bb4db" alt="Version 0.4.2">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-3bb4db" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/Rust-2024-3bb4db" alt="Rust 2024">
   <img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-3bb4db" alt="MIT OR Apache-2.0">

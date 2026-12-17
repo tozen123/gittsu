@@ -449,6 +449,7 @@ fn commits_staged_changes_with_summary_and_description() -> Result<(), GitError>
 
     let nothing = ops.commit(
         &repo_summary,
+        snapshot(&repo).commit_review.expect("review"),
         &CommitMessage::new("Empty", ""),
         &OperationContext::detached(),
     );
@@ -458,6 +459,7 @@ fn commits_staged_changes_with_summary_and_description() -> Result<(), GitError>
     );
     let blank = ops.commit(
         &repo_summary,
+        snapshot(&repo).commit_review.expect("review"),
         &CommitMessage::new("   ", "body"),
         &OperationContext::detached(),
     );
@@ -471,6 +473,7 @@ fn commits_staged_changes_with_summary_and_description() -> Result<(), GitError>
     )?;
     let outcome = ops.commit(
         &repo_summary,
+        snapshot(&repo).commit_review.expect("review"),
         &CommitMessage::new("Update a", "Explain why.\n\nSecond paragraph."),
         &OperationContext::detached(),
     )?;
@@ -582,6 +585,7 @@ fn clones_pushes_fetches_pulls_and_publishes_with_a_local_remote() -> Result<(),
     )?;
     ops.commit(
         &alice_summary,
+        snapshot(&alice).commit_review.expect("review"),
         &CommitMessage::new("Alice edit", ""),
         &OperationContext::detached(),
     )?;
@@ -613,6 +617,7 @@ fn clones_pushes_fetches_pulls_and_publishes_with_a_local_remote() -> Result<(),
     )?;
     ops.commit(
         &bob_summary,
+        snapshot(&bob).commit_review.expect("review"),
         &CommitMessage::new("Topic", ""),
         &OperationContext::detached(),
     )?;
@@ -873,6 +878,13 @@ fn push_uses_reviewed_fork_and_rejects_configuration_changes() -> Result<(), Git
         ops.push(&initial.summary, &initial.branch, &ctx),
         Err(GitError::StaleContent { .. })
     ));
+    let missing = snapshot(&repo);
+    assert_eq!(missing.branch.sync_action().title(), "Fetch origin");
+    assert_eq!(
+        missing.branch.push_target.as_ref().expect("fork").outgoing,
+        None
+    );
+    s.git(&repo, &["push", "-q", "fork", "HEAD~1:refs/heads/main"]);
     let snap = snapshot(&repo);
     assert_eq!(snap.branch.sync_action().title(), "Push fork");
     ops.push(&snap.summary, &snap.branch, &ctx)?;
@@ -939,7 +951,12 @@ fn local_cancellation_and_missing_nested_checkout_preserve_both_indexes() {
     write(&nested, "a", "new");
     let outer_index = fs::read(outer.join(".git/index")).expect("outer index");
     let inner_index = fs::read(nested.join(".git/index")).expect("nested index");
-    let repo = summary(&nested);
+    let subfolder = nested.join("sub");
+    fs::create_dir(&subfolder).expect("subdirectory");
+    let repo = summary(&subfolder);
+    assert_eq!(repo.path, nested.canonicalize().expect("canonical path"));
+    let snap = snapshot(&nested);
+    let parent_tip = s.git(&outer, &["rev-parse", "HEAD"]);
     let ops = s.ops().with_environment([("EXAMPLE", "synthetic-marker")]);
     assert!(!format!("{ops:?}").contains("synthetic-marker"));
     let paths = [PathBuf::from("a")];
@@ -954,6 +971,30 @@ fn local_cancellation_and_missing_nested_checkout_preserve_both_indexes() {
         inner_index
     );
     fs::rename(nested.join(".git"), s.path("saved-index")).expect("simulate removed checkout");
+    let backend = GixGitBackend::new();
+    assert!(backend.load_snapshot(&repo).is_err());
+    assert!(backend.load_branches(&repo).is_err());
+    assert!(
+        backend
+            .load_commit_detail(&repo, parent_tip.trim())
+            .is_err()
+    );
+    assert!(
+        backend
+            .load_file_diff(&repo, &snap.changes[0], DiffSide::Unstaged)
+            .is_err()
+    );
+    assert!(backend.watch_repository(&repo, Arc::new(|_| {})).is_err());
+    assert!(ops.review_discard(&repo, &snap.changes).is_err());
+    assert!(
+        ops.commit(
+            &repo,
+            snap.commit_review.expect("review"),
+            &CommitMessage::new("no", ""),
+            &OperationContext::detached()
+        )
+        .is_err()
+    );
     assert!(matches!(
         ops.stage_paths(&repo, &paths, &OperationContext::detached()),
         Err(GitError::StaleContent { .. })
@@ -962,4 +1003,197 @@ fn local_cancellation_and_missing_nested_checkout_preserve_both_indexes() {
         fs::read(outer.join(".git/index")).expect("outer index"),
         outer_index
     );
+    assert_eq!(s.git(&outer, &["rev-parse", "HEAD"]), parent_tip);
+    assert_eq!(fs::read(outer.join("a")).expect("parent file"), b"main");
+    fs::rename(s.path("saved-index"), nested.join(".git")).expect("restore checkout");
+    assert_eq!(backend.load_snapshot(&repo).expect("retry").summary, repo);
+}
+
+#[test]
+fn commit_requires_the_reviewed_tip_branch_and_index_even_on_unborn_head() -> Result<(), GitError> {
+    let s = Sandbox::new();
+    let ops = s.ops();
+    let ctx = OperationContext::detached();
+    let msg = CommitMessage::new("reviewed", "");
+    for case in ["tip", "branch", "index", "unborn", "detached"] {
+        let root = if case == "unborn" {
+            s.git(s.root.path(), &["init", "-q", case]);
+            s.path(case)
+        } else {
+            s.repo(case, &[("file", "base")])
+        };
+        write(&root, "file", "first");
+        s.git(&root, &["add", "file"]);
+        let old = snapshot(&root);
+        match case {
+            "tip" => {
+                s.git(
+                    &root,
+                    &["commit", "-q", "--only", "--allow-empty", "-m", "external"],
+                );
+            }
+            "branch" => {
+                s.git(&root, &["switch", "-qc", "topic"]);
+            }
+            "detached" => {
+                s.git(&root, &["switch", "-q", "--detach"]);
+            }
+            _ => {
+                write(&root, "file", "other");
+                s.git(&root, &["add", "file"]);
+            }
+        }
+        let current = snapshot(&root);
+        assert_eq!(old.changes, current.changes);
+        let index = fs::read(root.join(".git/index")).expect("external index");
+        assert!(
+            matches!(
+                ops.commit(&old.summary, old.commit_review.expect("review"), &msg, &ctx),
+                Err(GitError::StaleContent { .. })
+            ),
+            "{case}"
+        );
+        assert_eq!(
+            index,
+            fs::read(root.join(".git/index")).expect("after refusal")
+        );
+        assert_eq!(snapshot(&root).commit_review, current.commit_review);
+        ops.commit(
+            &current.summary,
+            current.commit_review.expect("fresh review"),
+            &msg,
+            &ctx,
+        )?;
+        assert_eq!(
+            s.git(&root, &["log", "-1", "--format=%s"]).trim(),
+            "reviewed"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn linked_checkout_commit_updates_only_its_own_index_and_branch() -> Result<(), GitError> {
+    let s = Sandbox::new();
+    let root = s.repo("main", &[("file", "base")]);
+    s.git(
+        &root,
+        &["worktree", "add", "-q", "-b", "topic", "../linked"],
+    );
+    let linked = s.path("linked");
+    let ops = s.ops();
+    let ctx = OperationContext::detached();
+    write(&linked, "file", "linked");
+    ops.stage_paths(&summary(&linked), &[PathBuf::from("file")], &ctx)?;
+    let snap = snapshot(&linked);
+    ops.commit(
+        &snap.summary,
+        snap.commit_review.expect("review"),
+        &CommitMessage::new("linked", ""),
+        &ctx,
+    )?;
+    assert_eq!(s.git(&root, &["show", "main:file"]), "base");
+    assert_eq!(s.git(&root, &["show", "topic:file"]), "linked");
+    assert!(snapshot(&root).is_clean());
+    Ok(())
+}
+
+#[test]
+fn fork_can_need_push_when_upstream_is_current_and_pull_wins_when_both_pending()
+-> Result<(), GitError> {
+    let s = Sandbox::new();
+    let repo = s.repo("local", &[("file", "base")]);
+    for name in ["upstream", "fork"] {
+        s.git(s.root.path(), &["init", "--bare", "-q", name]);
+        s.git(
+            &repo,
+            &["remote", "add", name, s.path(name).to_str().expect("path")],
+        );
+    }
+    s.git(&repo, &["push", "-q", "fork", "main"]);
+    s.git(&repo, &["commit", "-q", "--allow-empty", "-m", "second"]);
+    s.git(&repo, &["push", "-qu", "upstream", "main:stable"]);
+    s.git(&repo, &["config", "branch.main.pushRemote", "fork"]);
+    let snap = snapshot(&repo);
+    assert_eq!(snap.branch.upstream(), Some("upstream/stable"));
+    assert_eq!(snap.branch.sync_label(), "Up to date");
+    assert_eq!(snap.branch.sync_action().title(), "Push fork");
+    assert_eq!(snap.branch.sync_action().description(), "1 commit ahead");
+    s.git(&repo, &["commit", "-q", "--allow-empty", "-m", "third"]);
+    s.git(&repo, &["push", "-q", "upstream", "main:stable"]);
+    s.git(&repo, &["switch", "-qc", "previous", "HEAD~1"]);
+    s.git(&repo, &["branch", "--set-upstream-to", "upstream/stable"]);
+    s.git(&repo, &["config", "branch.previous.pushRemote", "fork"]);
+    s.git(&repo, &["push", "-q", "fork", "HEAD~1:refs/heads/previous"]);
+    let both = snapshot(&repo);
+    assert_eq!(both.branch.sync_action().title(), "Pull upstream");
+    assert_eq!(
+        both.branch.push_target.as_ref().expect("fork").outgoing,
+        Some(1)
+    );
+    s.ops().pull(&both.summary, &OperationContext::detached())?;
+    assert_eq!(
+        snapshot(&repo).branch.sync_action().description(),
+        "2 commits ahead"
+    );
+    Ok(())
+}
+
+#[test]
+fn hook_refusal_and_lost_id_after_success_have_distinct_commit_results() -> Result<(), GitError> {
+    let s = Sandbox::new();
+    let root = s.repo("hooks", &[("file", "base")]);
+    let ops = s.ops();
+    write(&root, "file", "staged");
+    s.git(&root, &["add", "file"]);
+    let snap = snapshot(&root);
+    let review = snap.commit_review.expect("review");
+    let commit = || {
+        ops.commit(
+            &snap.summary,
+            review,
+            &CommitMessage::new("only once", ""),
+            &OperationContext::detached(),
+        )
+    };
+    let hook = |name: &str, body: &str| {
+        let path = root.join(".git/hooks").join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write fixture hook");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .expect("enable fixture hook");
+        }
+        path
+    };
+    let refusal = hook("pre-commit", "exit 1");
+    assert!(commit().is_err());
+    assert_eq!(snapshot(&root).commit_review, Some(review));
+    fs::remove_file(refusal).expect("remove temporary refusal");
+    // Hide HEAD only after Git has updated the ref, so the separate ID lookup fails.
+    hook("post-commit", "mv .git/HEAD .git/saved-head");
+    let outcome = commit()?;
+    fs::rename(root.join(".git/saved-head"), root.join(".git/HEAD")).expect("restore HEAD");
+    assert_eq!(outcome.short_id, "");
+    assert_eq!(s.git(&root, &["rev-list", "--count", "HEAD"]).trim(), "2");
+    assert_eq!(
+        s.git(&root, &["log", "-1", "--format=%s"]).trim(),
+        "only once"
+    );
+    Ok(())
+}
+
+#[test]
+fn unresolved_configured_upstream_does_not_offer_publication() {
+    let s = Sandbox::new();
+    let repo = s.repo("unmapped", &[("file", "base")]);
+    s.git(&repo, &["config", "branch.main.remote", "absent"]);
+    s.git(&repo, &["config", "branch.main.merge", "refs/heads/stable"]);
+    let branch = snapshot(&repo).branch;
+    assert_eq!(branch.tracking, gittsu_core::Tracking::Unknown);
+    assert!(!matches!(
+        branch.sync_action(),
+        gittsu_core::SyncAction::PublishBranch
+    ));
 }

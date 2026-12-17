@@ -36,7 +36,7 @@ The composition root constructs `Arc<dyn GitBackend>` for reads and an optional 
 | `gittsu-core::RepositoryState` | Accepted snapshot, selected indices, derived counts and load status | One active snapshot, retained while refreshing the same repository |
 | `workspace/session.rs` | Draft text and its revision pair, operation results, dialog focus and invalidation | Per repository within this window. Drafts are memory-only |
 | `workspace/loading.rs` | Discovery, snapshot requests, lazy file and commit details, recent-record scheduling | Request generation and repository ID. Detail loads also follow selection and side |
-| `workspace/git_actions.rs` | Review requests, branch loading, one active write, progress, cancellation and outcomes | Dialog, branch or operation generation plus the captured target |
+| `workspace/git_actions.rs` and `workspace/git_actions/` | Shared operation lifecycle and focused staging, discard, commit, branch, sync and clone handlers | Dialog, branch or operation generation plus the captured target |
 | `workspace.rs` and the pane modules | Keyboard routing, navigation, layout and delegated rendering in `toolbar`, `sidebar`, `changes`, `history`, `main_pane`, `status_bar` and `overlays` | One window |
 | `gittsu-ui` | Control families under `components/` and text selection, composition and edit revisions in `text_input.rs` | GPUI handle or element |
 | `gittsu-git` | Read policy, history cache, exact review identities, command policy, subprocess lifetime and diagnostics | One backend or command. Keep command construction separate from pipe handling |
@@ -63,7 +63,7 @@ A folder picker captures the navigation generation and originating repository. S
 - `gittsu-core` defines the optional `GitBackend::watch_repository` contract. A timestamped `ChangeSignal` is a hint to read. It cannot authorize a write or directly modify an accepted snapshot.
 - `gittsu-git/src/watch.rs` owns native subscriptions, bounded event batching, Git exclusions and teardown. Register on the load worker after discovering the root and before reading the first snapshot. Dropping the handle only requests shutdown. Native cleanup stays on the worker.
 - `workspace/live.rs` owns the active listener and a single pending refresh. It compares repository identity and subscription generation separately from snapshot generation. An event observed before the latest read started is already covered even when the debounce delay delivers it later.
-- `workspace/loading.rs` shares one path for automatic, post-operation and manual reads. A busy read or write keeps at most one follow-up. Switching repositories drops the old listener. Preserve the selected immutable commit detail on refresh, but reload working-file content even when the filename and status match.
+- `workspace/loading.rs` shares one path for automatic, post-operation and manual reads. A busy read or write keeps at most one follow-up. Switching repositories drops the old listener. Preserve the selected immutable commit detail on refresh, and reload working files unless the automatic refresh excludes the selected path and rename source and the snapshot confirms unchanged file state, branch and commit review.
 - Automatic updates invalidate discard confirmations and wait for branch and clone dialogs to close. They do not impersonate manual refresh activity. See [watcher constraints](GIT_BACKEND.md#live-local-changes).
 
 ## Write lifecycle
@@ -91,6 +91,13 @@ A reviewed hunk uses a content digest and Git's index lock. Discard rechecks the
 - Bound file conversion, commit previews, subprocess output and incomplete progress lines. Display when results are capped. Measure row preparation separately from rendering and I/O.
 - Serialize background preference and recent-path writes in request order. Lock a stable sibling across the read, update and same-directory replacement. Propagate existing-file read errors.
 - Retain native path identity at every boundary. Only display strings can be lossy. Use structured operational telemetry and filter diagnostics before presentation.
+
+## Milestone 0.4.2 design
+
+1. Separate an explicit first open from a read of a known root in `workspace/loading.rs`. Only the former may discover ancestors. Bind session state, recents and the watcher to the accepted canonical root. Refreshes, retries of a known root and reopening a saved root must fail if that worktree disappears. Preserve the failed target for recovery and block writes.
+2. Carry commit review data and independent upstream and push comparisons through pure core models and injected traits. The Git adapter computes and validates them on workers. Workspace handlers capture the accepted review and draft revisions together. See [Git invariants](GIT_BACKEND.md#milestone-042-design).
+3. Keep `workspace/git_actions.rs` as the shared operation coordinator. Move staging and hunks, discard review, commit, branches, sync and clone into focused child modules. Keep public entry points stable. Share the write slot, generation checks, cancellation, progress, session feedback and refresh scheduling. Keep dialog and picker invalidation scoped to their own requests. No new dependency edges.
+4. Carry event scope through `workspace/live.rs` and pending reads. Merge uncertainty conservatively, even if a later event has a more recent timestamp. Never reuse a stale worker completion. Manual refresh remains a full recovery path.
 
 ## Extending the application
 

@@ -198,13 +198,16 @@ impl WorkspaceView {
             snapshot.and_then(|snap| match (&snap.branch.state, snap.branch.tracking) {
                 (
                     BranchState::Named {
-                        upstream: Some(_),
+                        upstream: Some(upstream),
                         ahead,
                         behind,
                         ..
                     },
                     Tracking::Known,
-                ) if *ahead > 0 || *behind > 0 => Some(format!("{ahead} ahead, {behind} behind")),
+                ) if *ahead > 0 || *behind > 0 => {
+                    Some(format!("{upstream} ? {ahead} ahead, {behind} behind"))
+                }
+                (_, Tracking::Unknown | Tracking::Capped) => Some(snap.branch.sync_label()),
                 _ => None,
             });
         let (tree_label, tree_color) = self.status_bar_tree_summary();

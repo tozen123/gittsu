@@ -78,6 +78,7 @@ impl WorkspaceView {
         self.request_generation = self.request_generation.wrapping_add(1);
         let generation = self.request_generation;
         let target_id = target_repo.id.clone();
+        let discover = self.pending_discovery.contains(&target_id);
         let backend = Arc::clone(&self.backend);
         self.dismiss_dialog(cx);
 
@@ -100,15 +101,16 @@ impl WorkspaceView {
         );
 
         let task = cx.spawn(async move |this, cx| {
-            let (stream, result) = cx
+            let (resolved, stream, result) = cx
                 .background_executor()
                 .spawn(async move {
-                    let discovered = match backend.discover_repository(&target_repo.path) {
-                        Ok(mut found) => {
-                            found.id = target_repo.id.clone();
-                            found
+                    let discovered = if discover {
+                        match backend.discover_repository(&target_repo.path) {
+                            Ok(found) => found,
+                            Err(error) => return (None, None, Err(error)),
                         }
-                        Err(_) => target_repo.clone(),
+                    } else {
+                        target_repo
                     };
                     let stream = if subscribe {
                         live::Stream::open(backend.as_ref(), &discovered)
@@ -126,15 +128,30 @@ impl WorkspaceView {
                             });
                         (snapshot, graph)
                     });
-                    (stream, result)
+                    (discover.then_some(discovered), stream, result)
                 })
                 .await;
 
             let _ = this.update(cx, |view, cx| {
-                if view.request_generation == generation
-                    && view.active_repo_id.as_ref() == Some(&target_id)
-                    && let Some(stream) = stream
+                if view.request_generation != generation
+                    || view.active_repo_id.as_ref() != Some(&target_id)
                 {
+                    return;
+                }
+                // Pin even when the first status read fails. A retry must never
+                // discover a parent if this checkout subsequently disappears.
+                let target_id = if let Some(root) = resolved {
+                    view.pending_discovery.remove(&target_id);
+                    view.repositories
+                        .retain(|r| r.id != target_id && r.id != root.id);
+                    let id = root.id.clone();
+                    view.repositories.insert(0, root);
+                    view.activate_repository(id.clone(), cx);
+                    id
+                } else {
+                    target_id
+                };
+                if let Some(stream) = stream {
                     view.attach_stream(target_id.clone(), stream, cx);
                 }
                 view.apply_background_result(&target_id, generation, result, cx);
@@ -163,7 +180,11 @@ impl WorkspaceView {
         }
 
         let result = result.and_then(|(snapshot, graph)| {
-            if &snapshot.summary.id == repo_id {
+            if &snapshot.summary.id == repo_id
+                && self
+                    .active_repository()
+                    .is_some_and(|root| root.path == snapshot.summary.path)
+            {
                 Ok((snapshot, graph))
             } else {
                 Err(GitError::BackendFailure {
@@ -181,7 +202,6 @@ impl WorkspaceView {
                     .find(|repo| repo.id == snapshot.summary.id)
                 {
                     entry.name.clone_from(&snapshot.summary.name);
-                    entry.path.clone_from(&snapshot.summary.path);
                 }
                 if !matches!(
                     self.state.load_state(),
@@ -193,7 +213,31 @@ impl WorkspaceView {
                 }
                 let snapshot_id = snapshot.summary.id.clone();
                 self.cached_commit_graph = graph;
+                let previous_file = self
+                    .state
+                    .selected_file_change()
+                    .filter(|file| {
+                        self.state.active_tab() == SidebarTab::Changes
+                            && self.loaded_file_diff.is_some()
+                            && !self.diff_loading
+                            && matches!(file.diff, FileDiff::Pending)
+                            && self.live.excludes(&file.path)
+                            && file
+                                .previous_path
+                                .as_deref()
+                                .is_none_or(|path| self.live.excludes(path))
+                            && self.state.snapshot().is_some_and(|old| {
+                                old.summary == snapshot.summary
+                                    && old.branch == snapshot.branch
+                                    && old.commit_review.is_some()
+                                    && old.commit_review == snapshot.commit_review
+                            })
+                    })
+                    .cloned();
                 self.state.apply_snapshot(snapshot);
+                let reuse_file = previous_file
+                    .as_ref()
+                    .is_some_and(|file| self.state.selected_file_change() == Some(file));
                 if self.manual_refresh_generation == Some(generation) {
                     self.manual_refresh_generation = None;
                     self.record_activity(&snapshot_id, "Refreshed", cx);
@@ -204,7 +248,7 @@ impl WorkspaceView {
                     && self.loaded_commit_detail.as_ref().is_some_and(|detail| {
                         self.state.selected_commit() == Some(detail.commit_id.as_str())
                     });
-                if !reuse_detail {
+                if !reuse_detail && !reuse_file {
                     self.clear_diff_cache();
                 }
                 self.sync_selected_diff(cx);

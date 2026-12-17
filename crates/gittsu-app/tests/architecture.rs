@@ -127,6 +127,12 @@ fn scanner_visits_nested_operations_and_views() {
     let sources = rust_sources(&src);
     for file in [
         "workspace/git_actions.rs",
+        "workspace/git_actions/staging.rs",
+        "workspace/git_actions/discard.rs",
+        "workspace/git_actions/commit.rs",
+        "workspace/git_actions/branches.rs",
+        "workspace/git_actions/sync.rs",
+        "workspace/git_actions/clone.rs",
         "workspace/overlays.rs",
         "workspace/main_pane.rs",
         "workspace/history.rs",
@@ -138,6 +144,41 @@ fn scanner_visits_nested_operations_and_views() {
             sources.contains(&src.join(file)),
             "missing nested module {file}"
         );
+    }
+}
+
+#[test]
+fn git_actions_keep_one_shared_write_lifecycle() {
+    let root = workspace_root().join("crates/gittsu-workspace/src/workspace");
+    let coordinator = fs::read_to_string(root.join("git_actions.rs")).expect("coordinator");
+    assert!(coordinator.contains("fn start_operation<"));
+    for (module, entry) in [
+        ("staging", "stage_paths"),
+        ("discard", "confirm_discard"),
+        ("commit", "commit"),
+        ("branches", "switch_branch"),
+        ("sync", "run_sync_action"),
+        ("clone", "start_clone"),
+    ] {
+        let feature = fs::read_to_string(root.join(format!("git_actions/{module}.rs")))
+            .expect("feature actions");
+        let method = format!("pub fn {entry}(");
+        assert!(
+            feature.contains(&method) && !coordinator.contains(&method),
+            "{module} owns {entry}"
+        );
+        assert!(
+            feature.contains("self.start_repository_operation(")
+                || feature.contains("self.start_operation("),
+            "{module} bypasses operation coordination"
+        );
+        for slot in [
+            "self.operation_task =",
+            "self.operation_generation =",
+            "self.progress_task =",
+        ] {
+            assert!(!feature.contains(slot), "{module} owns shared state {slot}");
+        }
     }
 }
 

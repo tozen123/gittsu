@@ -83,6 +83,8 @@ pub struct PushTarget {
     pub branch: String,
     /// Local commits absent from the push destination when a push is offered and measured.
     pub outgoing: Option<u32>,
+    /// Whether the push comparison is measured, unavailable or over the limit.
+    pub tracking: Tracking,
     /// Opaque fingerprint of the effective push URL, local tip and push configuration.
     pub fingerprint: [u8; 32],
 }
@@ -253,18 +255,19 @@ impl BranchInfo {
                         behind: *behind,
                         ahead: *ahead,
                     }
+                } else if let Some(target) = &self.push_target {
+                    match (target.tracking, target.outgoing) {
+                        (Tracking::Known, Some(0)) | (Tracking::Unknown, _) => {
+                            SyncAction::Fetch { remote }
+                        }
+                        (Tracking::Known, None) => SyncAction::Unavailable,
+                        _ => SyncAction::Push {
+                            remote: target.remote.clone(),
+                            ahead: target.outgoing,
+                        },
+                    }
                 } else if *ahead > 0 {
-                    let Some(target) = &self.push_target else {
-                        return SyncAction::Unavailable;
-                    };
-                    let outgoing = target.outgoing.unwrap_or(*ahead);
-                    if outgoing == 0 {
-                        return SyncAction::Fetch { remote };
-                    }
-                    SyncAction::Push {
-                        remote: target.remote.clone(),
-                        ahead: outgoing,
-                    }
+                    SyncAction::Unavailable
                 } else {
                     SyncAction::Fetch { remote }
                 }
@@ -304,12 +307,12 @@ pub enum SyncAction {
         /// Local commits missing on the upstream.
         ahead: u32,
     },
-    /// The branch has local commits that are missing on its upstream.
+    /// The branch has local commits missing from the push destination.
     Push {
         /// Remote name (for example `origin`).
         remote: String,
-        /// Local commits missing on the upstream.
-        ahead: u32,
+        /// Exact count when within the traversal budget.
+        ahead: Option<u32>,
     },
     /// Detached HEAD or unresolved remote configuration.
     Unavailable,
@@ -343,7 +346,10 @@ impl SyncAction {
                     format!("{} behind", count_label(*behind, "commit"))
                 }
             }
-            Self::Push { ahead, .. } => format!("{} ahead", count_label(*ahead, "commit")),
+            Self::Push {
+                ahead: Some(ahead), ..
+            } => format!("{} ahead", count_label(*ahead, "commit")),
+            Self::Push { ahead: None, .. } => "Outgoing count exceeds limit".into(),
             Self::Unavailable => "Check branch and remote configuration".to_owned(),
         }
     }
@@ -703,9 +709,15 @@ impl CommitHistory {
     }
 }
 
+/// Digest of the canonical worktree, HEAD identity and semantic index entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommitReview(pub [u8; 32]);
+
 /// Immutable point-in-time snapshot of a repository produced by a [`crate::GitBackend`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositorySnapshot {
+    /// Evidence captured alongside status. Missing evidence disables commit.
+    pub commit_review: Option<CommitReview>,
     /// Identifying repository metadata.
     pub summary: RepositorySummary,
     /// Current branch / `HEAD` state.
@@ -786,6 +798,7 @@ mod tests {
             remote: "upstream".to_owned(),
             branch: "main".to_owned(),
             outgoing: Some(1),
+            tracking: Tracking::Known,
             fingerprint: [0; 32],
         });
         let push = branch.sync_action();

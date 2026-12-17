@@ -66,6 +66,22 @@ pub(super) struct GitCommand<'a> {
     pub(super) cwd: PathBuf,
     pub(super) args: Vec<OsString>,
     pub(super) stdin: Option<Vec<u8>>,
+    pub(super) commit_review: Option<gittsu_core::CommitReview>,
+}
+
+// Git for Windows does not accept verbatim paths in its repository environment.
+pub(super) fn command_path(path: PathBuf) -> Result<PathBuf, GitError> {
+    #[cfg(windows)]
+    {
+        let native = path.to_str().ok_or_else(crate::review::stale)?;
+        if let Some(unc) = native.strip_prefix(r"\\?\UNC\") {
+            return Ok(PathBuf::from(format!(r"\\{unc}")));
+        }
+        if let Some(drive) = native.strip_prefix(r"\\?\") {
+            return Ok(PathBuf::from(drive));
+        }
+    }
+    Ok(path)
 }
 
 impl GitCommand<'_> {
@@ -89,7 +105,7 @@ impl GitCommand<'_> {
         self
     }
 
-    fn build(&self) -> Command {
+    fn build(&self) -> Result<Command, GitError> {
         let mut command = Command::new(&self.ops.git.program);
         command
             .current_dir(&self.cwd)
@@ -117,7 +133,19 @@ impl GitCommand<'_> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         hide_console_window(&mut command);
-        command
+        if self.operation != "clone" {
+            let (repo, root) = crate::GixGitBackend::open_worktree_repo(&self.cwd)?;
+            let git = std::fs::canonicalize(repo.git_dir()).map_err(|_| crate::review::stale())?;
+            if let Some(review) = self.commit_review
+                && crate::review::commit_review(&repo, &root)? != review
+            {
+                return Err(crate::review::stale());
+            }
+            command
+                .env("GIT_DIR", command_path(git)?)
+                .env("GIT_WORK_TREE", command_path(root)?);
+        }
+        Ok(command)
     }
 
     pub(super) fn run(self, ctx: &OperationContext) -> Result<CommandOutput, GitError> {
@@ -136,7 +164,7 @@ impl GitCommand<'_> {
         }
         tracing::debug!(operation = self.operation, "running git");
         let mut child = self
-            .build()
+            .build()?
             .spawn()
             .map_err(|err| GitError::GitUnavailable {
                 detail: format!("Could not start Git: {err}"),
@@ -162,6 +190,11 @@ impl GitCommand<'_> {
         });
 
         let status = wait_or_cancel(&mut child, &ctx.cancel);
+        if self.commit_review.is_some()
+            && !matches!(&status, Ok(Some(exit)) if exit.code().is_some())
+        {
+            return Err(GitError::CommitUncertain);
+        }
         let Some(status) = status? else {
             // Cancelled: helper processes may keep pipes open, so readers are not joined.
             return Err(GitError::OperationCancelled);
@@ -352,6 +385,20 @@ pub fn parse_progress_line(line: &str) -> Option<OperationProgress> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn completed_success_wins_over_late_cancellation() -> std::io::Result<()> {
+        let mut command = Command::new("git");
+        hide_console_window(&mut command);
+        let mut child = command.arg("--version").stdout(Stdio::null()).spawn()?;
+        assert!(child.wait()?.success());
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(
+            matches!(wait_or_cancel(&mut child, &cancel), Ok(Some(status)) if status.success())
+        );
+        Ok(())
+    }
+
     #[test]
     fn output_is_bounded_even_without_newlines() {
         let huge = vec![b'x'; MAX_DIAGNOSTIC_BYTES * 4];

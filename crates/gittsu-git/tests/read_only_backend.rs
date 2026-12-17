@@ -671,7 +671,9 @@ fn live_watch_coalesces_saves_and_tracks_external_index_and_refs() -> Result<(),
     use std::time::{Duration, Instant};
     let repo = TempRepo::init();
     repo.write_file("tracked", "initial\n");
-    repo.write_file(".gitignore", "*.generated\n/target/\n");
+    repo.write_file(".gitignore", "*.generated\n/target/\n/mixed/\n");
+    repo.write_file("mixed/tracked", "tracked output\n");
+    repo.git(&["add", "-f", "mixed/tracked"]);
     repo.commit_all("start");
     let backend = GixGitBackend::new();
     let summary = backend.discover_repository(repo.path())?;
@@ -695,7 +697,9 @@ fn live_watch_coalesces_saves_and_tracks_external_index_and_refs() -> Result<(),
         );
     };
     repo.write_file("build.generated", "ignored\n");
-    repo.write_file("target/cache/temp", "ignored build\n");
+    for i in 0..320 {
+        repo.write_file(&format!("target/cache/temp-{i}"), "ignored build\n");
+    }
     backend.load_snapshot(&summary)?;
     quiet();
     let start = Instant::now();
@@ -711,6 +715,7 @@ fn live_watch_coalesces_saves_and_tracks_external_index_and_refs() -> Result<(),
     while rx
         .recv_timeout(Duration::from_secs(6))
         .expect("save notification")
+        .at
         < last_write
     {
         signals += 1;
@@ -738,6 +743,18 @@ fn live_watch_coalesces_saves_and_tracks_external_index_and_refs() -> Result<(),
     receive();
     fs::remove_file(repo.path().join("renamed")).expect("delete");
     receive();
+    for i in 0..300 {
+        repo.write_file(&format!("target/cache/temp-{i}"), "another build\n");
+    }
+    repo.write_file("mixed/tracked", "changed tracked file\n");
+    receive();
+    assert!(
+        backend
+            .load_snapshot(&summary)?
+            .changes
+            .iter()
+            .any(|change| change.path == Path::new("mixed/tracked") && change.has_unstaged())
+    );
     drop(watch);
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(5)),

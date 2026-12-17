@@ -11,7 +11,7 @@ use gittsu_core::{GitBackend, GitOperations, RepositoryId, RepositorySummary};
 use gittsu_git::{CliGitOperations, GixGitBackend};
 use gittsu_platform::{
     AppPaths, RecentRepositoriesStore, SettingsStore, default_clone_directory,
-    normalize_display_path, pick_repository_folder,
+    pick_repository_folder,
 };
 use gittsu_ui::{Assets, ThemePreference};
 use gittsu_workspace::{WorkspaceServices, WorkspaceView, default_keybindings};
@@ -90,8 +90,18 @@ fn init_logging() {
 
 #[derive(Default)]
 struct StartupTimings {
+    repository_loaded: std::cell::Cell<bool>,
     first_frame: std::cell::Cell<Option<Duration>>,
     repository_frame: std::cell::Cell<Option<Duration>>,
+}
+
+impl StartupTimings {
+    fn complete(&self, hidden: bool, repository: bool) -> bool {
+        if hidden {
+            return repository && self.repository_loaded.get();
+        }
+        self.first_frame.get().is_some() && (!repository || self.repository_frame.get().is_some())
+    }
 }
 
 fn observe_startup(
@@ -116,6 +126,11 @@ fn observe_startup(
         .observe(view, cx, move |view, window, cx| {
             if !scheduled && view.read(cx).state().snapshot().is_some() {
                 scheduled = true;
+                ready.repository_loaded.set(true);
+                tracing::info!(
+                    elapsed_ms = start.elapsed().as_millis(),
+                    "first repository snapshot accepted"
+                );
                 let ready = ready.clone();
                 window.on_next_frame(move |_, _| {
                     let elapsed = start.elapsed();
@@ -172,7 +187,7 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
         .as_ref()
         .map(|paths| Arc::new(SettingsStore::from_app_paths(paths)));
 
-    let repositories = load_initial_repositories(config, recent_store.as_deref());
+    let repositories = load_initial_repositories(recent_store.as_deref());
     let backend: Arc<dyn GitBackend> = Arc::new(GixGitBackend::new());
     let git_operations = detection
         .recv_timeout(std::time::Duration::from_secs(2))
@@ -180,7 +195,8 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
             tracing::warn!("Git detection did not finish in time. Continuing read-only");
             None
         });
-    let services = build_workspace_services(recent_store, settings_store, git_operations);
+    let mut services = build_workspace_services(recent_store, settings_store, git_operations);
+    services.initial_folder.clone_from(&config.local_path);
 
     tracing::info!(
         repository_count = repositories.len(),
@@ -252,31 +268,41 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
                 .detach();
             }
         });
+    startup_result(config, &timings)
+}
+
+fn startup_result(config: &StartupConfig, timings: &StartupTimings) -> ExitCode {
     if config.smoke_exit_ms.is_some()
-        && (timings.first_frame.get().is_none()
-            || (config.local_path.is_some() && timings.repository_frame.get().is_none()))
+        && !timings.complete(
+            std::env::var_os("GITTSU_SMOKE_HIDDEN").is_some()
+                && std::env::var_os("GITTSU_SMOKE_HOME").is_some(),
+            config.local_path.is_some(),
+        )
     {
-        tracing::error!("Smoke timer expired before required frames");
+        tracing::error!("Smoke timer expired before required startup evidence");
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
 }
 
-fn load_initial_repositories(
-    config: &StartupConfig,
-    store: Option<&RecentRepositoriesStore>,
-) -> Vec<RepositorySummary> {
-    let mut repositories = Vec::new();
-
-    if let Some(raw_path) = &config.local_path {
-        let display_path = normalize_display_path(raw_path);
-        repositories.push(summary_from_path(&display_path));
-    }
+fn load_initial_repositories(store: Option<&RecentRepositoriesStore>) -> Vec<RepositorySummary> {
+    let mut repositories: Vec<RepositorySummary> = Vec::new();
 
     if let Some(recent_store) = store {
         match recent_store.load() {
             Ok(paths) => {
                 for path in paths {
+                    // The recent store strips the Windows verbatim drive prefix for display.
+                    // Restore it lexically so a replaced symlink cannot change a saved root.
+                    #[cfg(windows)]
+                    let path = if matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_)))
+                    {
+                        let mut native = std::ffi::OsString::from(r"\\?\");
+                        native.push(path);
+                        PathBuf::from(native)
+                    } else {
+                        path
+                    };
                     let summary = summary_from_path(&path);
                     if !repositories
                         .iter()
@@ -360,6 +386,7 @@ fn build_workspace_services(
     });
 
     WorkspaceServices {
+        initial_folder: None,
         pick_folder: Some(pick_folder),
         record_recent_repo,
         git_operations,
@@ -439,6 +466,19 @@ mod tests {
         assert_eq!(load_theme_preference(Some(&store)), ThemePreference::System);
         std::fs::remove_dir_all(&temp)?;
         Ok(())
+    }
+
+    #[test]
+    fn hidden_smoke_requires_snapshot_and_visible_smoke_requires_frames() {
+        let timings = StartupTimings::default();
+        assert!(!timings.complete(true, true));
+        timings.repository_loaded.set(true);
+        assert!(timings.complete(true, true));
+        assert!(!timings.complete(false, true));
+        timings.first_frame.set(Some(Duration::ZERO));
+        assert!(!timings.complete(false, true));
+        timings.repository_frame.set(Some(Duration::ZERO));
+        assert!(timings.complete(false, true));
     }
 
     #[test]

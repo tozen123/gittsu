@@ -124,6 +124,9 @@ fn capped_wide_history_keeps_a_clickable_viewport_and_reuses_geometry(cx: &mut T
         assert_eq!(ws.commit_graph().max_lanes(), 8);
         Arc::clone(&ws.cached_commit_graph)
     });
+    if std::env::var_os("GITTSU_PROFILE_SCROLL").is_some() {
+        profile_scroll(&view, cx, "History", 200, |ws| &ws.commits_scroll_handle);
+    }
     view.update(cx, |ws, cx| {
         ws.commits_scroll_handle
             .scroll_to_item(199, gpui::ScrollStrategy::Bottom);

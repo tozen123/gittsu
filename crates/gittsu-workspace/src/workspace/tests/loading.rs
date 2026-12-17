@@ -211,3 +211,66 @@ fn failed_refresh_overrides_previous_activity_until_recovery(cx: &mut TestAppCon
     cx.run_until_parked();
     cx.read(|cx| assert_eq!(view.read(cx).status_bar_message(), "Refreshed just now"));
 }
+
+#[gpui::test]
+fn initial_folder_pins_root_before_status_and_never_rediscovers_on_retry(cx: &mut TestAppContext) {
+    let snap = make_snapshot("canonical", "nested", &[]);
+    let root = snap.summary.clone();
+    let failure = || {
+        Err(GitError::RepositoryNotFound {
+            path: root.path.clone(),
+        })
+    };
+    let mut backend = SequencedBackend::new(vec![failure(), Ok(snap.clone()), failure(), Ok(snap)]);
+    backend.discovery = Some(root.clone());
+    let backend = Arc::new(backend);
+    let services = WorkspaceServices {
+        initial_folder: Some(root.path.join("subfolder")),
+        git_operations: Some(Arc::new(MockGitOperations::new())),
+        ..WorkspaceServices::default()
+    };
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        WorkspaceView::with_services(backend.clone(), vec![root.clone()], services, window, cx)
+    });
+    cx.run_until_parked();
+    view.update(cx, |ws, cx| {
+        assert_eq!(ws.active_repository(), Some(&root));
+        assert_eq!(ws.repositories.len(), 1);
+        assert!(ws.state.load_state().error().is_some());
+        assert!(!ws.stage_paths(vec!["file".into()], cx));
+        ws.select_repository(root.id.clone(), cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |ws, cx| {
+        assert!(ws.state.snapshot().is_some());
+        ws.refresh(cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |ws, cx| {
+        assert!(ws.state.load_state().error().is_some());
+        assert_eq!(ws.active_repository(), Some(&root));
+        ws.refresh(cx);
+    });
+    cx.run_until_parked();
+    cx.read(|cx| assert!(view.read(cx).state.snapshot().is_some()));
+    assert_eq!(backend.discoveries.load(Ordering::SeqCst), 1);
+    assert_eq!(*backend.roots.lock().expect("reads"), vec![root; 4]);
+}
+
+#[gpui::test]
+fn saved_checkout_never_discovers_an_ancestor(cx: &mut TestAppContext) {
+    let root = make_snapshot("nested", "nested", &[]).summary;
+    let mut backend = SequencedBackend::new(Vec::new());
+    backend.discovery = Some(make_snapshot("parent", "parent", &[]).summary);
+    let backend = Arc::new(backend);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        WorkspaceView::new(backend.clone(), vec![root.clone()], window, cx)
+    });
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.active_repository(), Some(&root));
+        assert!(ws.state.load_state().error().is_some());
+    });
+    assert_eq!(backend.discoveries.load(Ordering::SeqCst), 0);
+}

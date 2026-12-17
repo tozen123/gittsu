@@ -35,7 +35,7 @@ fn commit_uses_typed_summary_and_description_then_clears_them(cx: &mut TestAppCo
         let ws = view.read(cx);
         assert_eq!(ws.inputs.commit_summary.read(cx).text(), "");
         assert_eq!(ws.inputs.commit_description.read(cx).text(), "");
-        assert_eq!(ws.notice_title(), Some("Committed c0ffee1 to main"));
+        assert_eq!(ws.notice_title(), Some("Commit created. HEAD at c0ffee1"));
     });
 }
 
@@ -372,7 +372,7 @@ fn commit_completion_preserves_new_edits_and_other_repository_drafts(cx: &mut Te
         assert_eq!(ws.notice_title(), None);
         ws.select_repository(a.clone(), cx);
         assert_eq!(ws.inputs.commit_summary.read(cx).text(), "");
-        assert_eq!(ws.notice_title(), Some("Committed c0ffee1 to main"));
+        assert_eq!(ws.notice_title(), Some("Commit created. HEAD at c0ffee1"));
     });
     assert_eq!(ops.repositories(), vec![Some(a.clone()), Some(a)]);
 }
@@ -452,4 +452,123 @@ fn sync_progress_is_bounded_cancellable_and_clears_on_completion(cx: &mut TestAp
         assert!(cx.debug_bounds("toolbar-sync-action-count").is_some());
     }
     assert_eq!(ops.calls(), Vec::<MockOperationCall>::new());
+}
+
+#[gpui::test]
+fn stale_and_uncertain_commits_retain_the_draft_until_reviewed_retry(cx: &mut TestAppContext) {
+    let (view, ops, cx) =
+        workspace_with_operations(cx, MockGitBackend::standard(), WorkspaceServices::default());
+    view.update(cx, |ws, cx| {
+        ws.inputs
+            .commit_summary
+            .update(cx, |i, cx| i.set_text("reviewed", cx));
+        ws.inputs
+            .commit_description
+            .update(cx, |i, cx| i.set_text("body", cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let generation = cx.read(|cx| view.read(cx).request_generation());
+    ops.fail_next(
+        "commit",
+        GitError::StaleContent {
+            reason: "Refresh and review".into(),
+        },
+    );
+    click(cx, "commit-submit");
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert!(ws.request_generation() > generation);
+        assert_eq!(ws.inputs.commit_summary.read(cx).text(), "reviewed");
+        assert_eq!(ws.inputs.commit_description.read(cx).text(), "body");
+    });
+    ops.fail_next("commit", GitError::CommitUncertain);
+    cx.dispatch_action(CommitChanges);
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.notice_title(), Some("Commit outcome unknown"));
+        assert_eq!(ws.inputs.commit_summary.read(cx).text(), "reviewed");
+    });
+    assert_eq!(ops.calls().len(), 2);
+    click(cx, "commit-submit");
+    assert_eq!(ops.calls().len(), 3);
+    cx.read(|cx| assert_eq!(view.read(cx).inputs.commit_summary.read(cx).text(), ""));
+}
+
+#[gpui::test]
+fn fork_counts_follow_the_action_even_when_upstream_ahead_is_zero(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snap = backend
+        .load_snapshot(&backend.repositories()[0])
+        .expect("fixture");
+    let mut target = snap.branch.push_target.take().expect("target");
+    target.remote = "fork".into();
+    target.outgoing = Some(7);
+    snap.branch = BranchInfo::named("main", Some("origin/stable".into()), 0, 0);
+    snap.branch.push_target = Some(target.clone());
+    backend.insert_snapshot(snap.clone());
+    let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    assert!(cx.debug_bounds("toolbar-sync-action-count").is_some());
+    click(cx, "toolbar-sync-action");
+    assert_eq!(ops.calls(), vec![MockOperationCall::Push]);
+    cx.read(|cx| assert_eq!(view.read(cx).notice_title(), Some("Pushed to fork")));
+    for (tracking, expected) in [
+        (gittsu_core::Tracking::Capped, MockOperationCall::Push),
+        (gittsu_core::Tracking::Unknown, MockOperationCall::Fetch),
+    ] {
+        target.tracking = tracking;
+        target.outgoing = None;
+        snap.branch.push_target = Some(target.clone());
+        view.update(cx, |ws, cx| {
+            ws.state.apply_snapshot(snap.clone());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("toolbar-sync-action-count").is_none());
+        click(cx, "toolbar-sync-action");
+        assert_eq!(ops.calls().last(), Some(&expected));
+    }
+}
+
+#[gpui::test]
+fn unchanged_submitted_revision_survives_round_trip_until_completion(cx: &mut TestAppContext) {
+    let backend = MockGitBackend::standard();
+    let a = backend.repositories()[0].id.clone();
+    let b = backend.repositories()[1].id.clone();
+    let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    view.update(cx, |ws, cx| {
+        ws.inputs
+            .commit_summary
+            .update(cx, |i, cx| i.set_text("submitted", cx));
+        assert!(ws.commit(cx));
+        ws.select_repository(b, cx);
+        ws.select_repository(a.clone(), cx);
+        assert_eq!(ws.inputs.commit_summary.read(cx).text(), "submitted");
+    });
+    cx.run_until_parked();
+    assert_eq!(ops.repositories(), vec![Some(a)]);
+    cx.read(|cx| assert_eq!(view.read(cx).inputs.commit_summary.read(cx).text(), ""));
+}
+
+#[gpui::test]
+fn missing_review_blocks_both_commit_routes(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snap = backend
+        .load_snapshot(&backend.repositories()[0])
+        .expect("fixture");
+    snap.commit_review = None;
+    backend.insert_snapshot(snap);
+    let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    view.update(cx, |ws, cx| {
+        ws.inputs
+            .commit_summary
+            .update(cx, |i, cx| i.set_text("draft", cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, "commit-submit");
+    cx.dispatch_action(CommitChanges);
+    cx.run_until_parked();
+    assert_eq!(ops.calls(), vec![]);
 }

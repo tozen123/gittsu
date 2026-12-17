@@ -22,11 +22,11 @@ fn live_edits_coalesce_preserve_drafts_and_stop_on_switch(cx: &mut TestAppContex
             .commit_summary
             .update(cx, |input, cx| input.set_text("draft", cx));
     });
-    changed(stale);
+    changed(stale.into());
     cx.run_until_parked();
     cx.read(|cx| assert_eq!(view.read(cx).request_generation(), 1));
     for _ in 0..100 {
-        changed(std::time::Instant::now());
+        changed(std::time::Instant::now().into());
     }
     cx.run_until_parked();
     cx.read(|cx| {
@@ -38,7 +38,7 @@ fn live_edits_coalesce_preserve_drafts_and_stop_on_switch(cx: &mut TestAppContex
     });
     view.update(cx, |ws, cx| ws.select_repository(id, cx));
     cx.run_until_parked();
-    changed(std::time::Instant::now());
+    changed(std::time::Instant::now().into());
     cx.run_until_parked();
     cx.read(|cx| {
         let ws = view.read(cx);
@@ -68,7 +68,7 @@ fn live_changes_defer_while_typing_in_a_dialog_and_invalidate_discard(cx: &mut T
     cx.run_until_parked();
     let changed = backend.signals.lock().expect("lock")[0].clone();
     cx.update(|window, cx| view.update(cx, |ws, cx| ws.open_new_branch_dialog(window, cx)));
-    changed(std::time::Instant::now());
+    changed(std::time::Instant::now().into());
     cx.run_until_parked();
     view.update(cx, |ws, cx| {
         assert_eq!(ws.request_generation(), 1);
@@ -87,7 +87,7 @@ fn live_changes_defer_while_typing_in_a_dialog_and_invalidate_discard(cx: &mut T
             Some(DialogState::ConfirmDiscard { .. })
         ));
     });
-    changed(std::time::Instant::now());
+    changed(std::time::Instant::now().into());
     cx.run_until_parked();
     view.update(cx, |ws, cx| {
         assert_eq!(ws.request_generation(), 3);
@@ -118,4 +118,47 @@ fn live_watch_retries_after_disconnect_and_stays_idle_when_healthy(cx: &mut Test
     cx.run_until_parked();
     cx.read(|cx| assert_eq!(view.read(cx).request_generation(), 2));
     assert_eq!(backend.signals.lock().expect("lock").len(), 1);
+}
+
+#[gpui::test]
+fn scoped_refresh_reuses_only_unaffected_completed_diffs(cx: &mut TestAppContext) {
+    let mut snapshot = make_snapshot("repo:a", "a", &[]);
+    let mut file = make_change("src/file.rs", FileDiff::Pending);
+    file.previous_path = Some("old.rs".into());
+    snapshot.changes = Arc::from([file]);
+    let repos = vec![snapshot.summary.clone()];
+    let mut responses = vec![Ok(snapshot.clone()); 7];
+    snapshot.commit_review = Some(gittsu_core::CommitReview([1; 32]));
+    responses.push(Ok(snapshot));
+    let backend = Arc::new(SequencedBackend::new(responses));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend.clone(), repos, window, cx));
+    cx.run_until_parked();
+    let changed = backend.signals.lock().expect("lock")[0].clone();
+    let hint = |path: &str| gittsu_core::ChangeHint {
+        at: std::time::Instant::now(),
+        paths: Some(vec![path.into()]),
+    };
+    let reads = || backend.diff_reads.load(Ordering::SeqCst);
+    assert_eq!(reads(), 1);
+    changed(hint("other.rs"));
+    cx.run_until_parked();
+    cx.read(|cx| assert_eq!(view.read(cx).request_generation(), 2));
+    assert_eq!(reads(), 1);
+    for (index, path) in ["src/file.rs", "src", "old.rs"].into_iter().enumerate() {
+        changed(hint(path));
+        cx.run_until_parked();
+        assert_eq!(reads(), index + 2);
+    }
+    changed(std::time::Instant::now().into());
+    changed(hint("other.rs"));
+    cx.run_until_parked();
+    assert_eq!(reads(), 5);
+    view.update(cx, WorkspaceView::refresh);
+    cx.run_until_parked();
+    assert_eq!(reads(), 6);
+    // An unrelated notification cannot override a changed index/HEAD review.
+    changed(hint("other.rs"));
+    cx.run_until_parked();
+    assert_eq!(reads(), 7);
 }

@@ -65,6 +65,9 @@ pub enum GitError {
         /// Underlying technical detail for optional inspection.
         detail: String,
     },
+    /// A running commit was interrupted before its result could be confirmed.
+    #[error("Commit outcome unknown. Check History before retrying.")]
+    CommitUncertain,
     /// The operation was cancelled before completion.
     #[error("Git operation was cancelled")]
     OperationCancelled,
@@ -132,6 +135,7 @@ impl GitError {
             Self::GitUnavailable { .. } => "Git unavailable",
             Self::ObjectNotFound { .. } => "Git object not found",
             Self::BackendFailure { .. } => "Unable to inspect repository",
+            Self::CommitUncertain => "Commit outcome unknown",
             Self::OperationCancelled => "Operation cancelled",
             Self::InvalidInput { .. } => "Check your input",
             Self::StaleContent { .. } => "File changed",
@@ -171,6 +175,7 @@ impl GitError {
             Self::BackendFailure { message, .. } | Self::CommandFailed { message, .. } => {
                 message.clone()
             }
+            Self::CommitUncertain => "Check History before retrying. Git may already have created the commit.".into(),
             Self::OperationCancelled => "Git was interrupted. Verify the repository and remote before retrying.".to_owned(),
             Self::StaleContent { reason } => {
                 format!("{reason} Refresh and review the diff, then try again.")
@@ -210,9 +215,10 @@ impl GitError {
             | Self::SyncRejected { detail, .. }
             | Self::LocalChangesConflict { detail }
             | Self::CommandFailed { detail, .. } => Some(detail.clone()),
-            Self::OperationCancelled | Self::InvalidInput { .. } | Self::StaleContent { .. } => {
-                None
-            }
+            Self::CommitUncertain
+            | Self::OperationCancelled
+            | Self::InvalidInput { .. }
+            | Self::StaleContent { .. } => None,
         }
     }
 }

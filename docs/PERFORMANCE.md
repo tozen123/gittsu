@@ -16,6 +16,50 @@ These are engineering targets to guide measurement and optimization, not unverif
 | Full collection clones per frame | `0` |
 | Release executable size | `< 25 MB` |
 
+## Milestone 0.4.2 measurement plan
+
+Compare baseline and candidate release builds on the same machine, display scale, viewport and fixtures. Record revisions, OS, hardware, refresh rate, toolchain and sample counts. Keep the first launch separate from at least five warm launches. Report medians and ranges, including failures and timeouts.
+
+1. Run visible smoke with 500 files and with `./scripts/smoke.ps1 -Files 10000 -DelayMs 10000`. Time launch to first workspace and loaded repository callbacks separately from snapshot preparation. Record working set and sampled CPU interval. Exclude fixture creation and the exit timer. Report unavailable timings when instrumentation is missing. Hidden runs provide no reliable frame measurements.
+2. Count snapshots and selected diff loads after startup for idle, an ignored burst exceeding 256 paths, 50 saves to an unrelated file and 50 selected-file rewrites. Record event loss and time to the final accepted content. Require no idle scans or reads for proven ignored output, no redundant diff for proven unrelated saves and fresh content after relevant changes. Report conservative fallback reads separately.
+3. Scroll the visible Changes list through 10,000 files, History through 200 commits and both diff modes through a large contiguous insertion and 10,000 fragmented hunks. Repeat the same input sequence and duration per build. Verify a non-default row remains selectable after scrolling. Record frame count, median and p95 frame intervals and frames exceeding the display interval using a desktop profiler. Separate initial projection and mode-switch cost from steady scrolling. Report unmeasured cases explicitly. Startup callbacks and projection microbenchmarks cannot establish scrolling FPS.
+
+### 0.4.2 Windows measurements, December 17, 2026
+
+The 0.4.2 working tree based on `676a22c` ran on Windows 11 Home with an i5-13420H, Intel UHD Graphics and Rust 1.100.1. The release executable measured 14,619,648 bytes. After compilation finished, five warm process launches per size used fresh isolated profiles and untracked files. Run `./scripts/smoke.ps1 -Hidden -LiveChanges -DelayMs 7000 -Files 500` and repeat with `-Files 10000`. Fixture creation precedes the timer. Every launch recorded exactly two snapshots including startup after 50 writes to one new file.
+
+| Files | First accepted snapshot, median (range) | Sampled working set | CPU time over approximately one second |
+| ---: | ---: | ---: | ---: |
+| 500 | 553 ms (439?843) | 71.1?71.2 MiB | 0?15.6 ms |
+| 10,000 | 1,872 ms (731?2,548) | 73.0?73.6 MiB | 0?31.3 ms |
+
+Both medians exceed 500 ms. Snapshot acceptance and visible interactivity are separate milestones. The earlier hidden baseline failed its frame requirement and lacked an acceptance timestamp. No comparable cold-start, visible-window or GPU timing was collected, so these samples cannot establish a speedup or confirm the interactive startup budget.
+
+The following debug GPUI samples cover a single sequential run with 60 scroll requests per fixture. Each request includes dispatch through the test context until parked. Long tail times merit desktop profiling before making smoothness claims.
+
+| Control | Rows | Median (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Changes | 10,000 | 18.23 | 70.52 |
+| History | 200 | 21.82 | 77.29 |
+| Unified, single insertion | 200,001 | 19.32 | 49.31 |
+| Split, single insertion | 200,001 | 24.62 | 83.08 |
+| Unified, 10,000 hunks | 20,000 | 21.95 | 63.48 |
+| Split, 10,000 hunks | 20,000 | 18.57 | 43.58 |
+
+### Reproduce the headless scrolling check
+
+Run these tests sequentially from the workspace root in PowerShell. The fixtures scroll in 60 steps, drain the GPUI dispatcher after each step and verify final row visibility and non-default selections. The measurements include test layout and scheduling overhead. They cannot measure GPU frame intervals.
+
+```powershell
+$previous = $env:GITTSU_PROFILE_SCROLL
+try {
+    $env:GITTSU_PROFILE_SCROLL = '1'
+    cargo test -p gittsu-workspace --lib --locked -- --test-threads=1 --nocapture scroll_large_changes capped_wide_history
+} finally {
+    $env:GITTSU_PROFILE_SCROLL = $previous
+}
+```
+
 ## Reproducible checks for 0.4.1
 
 ```powershell

@@ -32,6 +32,32 @@ fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update(bytes);
 }
 
+/// Hash entries instead of index stat data, which Git can refresh without restaging.
+pub(crate) fn commit_review(
+    repo: &gix::Repository,
+    root: &Path,
+) -> Result<gittsu_core::CommitReview, GitError> {
+    let head = repo.head().map_err(|_| stale())?;
+    let mut hash = Sha256::new();
+    field(&mut hash, root.as_os_str().as_encoded_bytes());
+    field(&mut hash, repo.git_dir().as_os_str().as_encoded_bytes());
+    hash.update([u8::from(head.is_unborn()), u8::from(head.is_detached())]);
+    if let Some(name) = head.referent_name() {
+        field(&mut hash, name.as_bstr());
+    }
+    if let Some(id) = head.id() {
+        field(&mut hash, id.detach().as_slice());
+    }
+    let index = repo.index_or_empty().map_err(|_| stale())?;
+    for entry in index.entries() {
+        field(&mut hash, entry.path(&index));
+        hash.update(entry.stage_raw().to_le_bytes());
+        hash.update(entry.mode.bits().to_le_bytes());
+        field(&mut hash, entry.id.as_slice());
+    }
+    Ok(gittsu_core::CommitReview(hash.finalize().into()))
+}
+
 pub(crate) fn hunk_review(
     repo: &gix::Repository,
     path: &Path,

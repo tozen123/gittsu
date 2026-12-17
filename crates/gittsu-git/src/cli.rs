@@ -164,6 +164,7 @@ impl CliGitOperations {
             cwd: cwd.to_path_buf(),
             args: Vec::new(),
             stdin: None,
+            commit_review: None,
         }
     }
 
@@ -313,7 +314,7 @@ impl GitOperations for CliGitOperations {
         info.push(0);
         let private = self
             .clone()
-            .with_environment([("GIT_INDEX_FILE", lock.as_os_str())]);
+            .with_environment([("GIT_INDEX_FILE", runner::command_path(lock.to_path_buf())?)]);
         private
             .command("stage hunk", &repo.path)
             .args(["update-index", "-z", "--index-info"])
@@ -391,11 +392,14 @@ impl GitOperations for CliGitOperations {
     fn commit(
         &self,
         repo: &RepositorySummary,
+        review: gittsu_core::CommitReview,
         message: &CommitMessage,
         ctx: &OperationContext,
     ) -> Result<CommitOutcome, GitError> {
         let text = message.to_message_text()?;
-        self.command("commit", &repo.path)
+        let mut commit = self.command("commit", &repo.path);
+        commit.commit_review = Some(review);
+        commit
             .args(["commit", "--quiet", "--cleanup=whitespace", "--file=-"])
             .stdin(text.into_bytes())
             .run(ctx)?;

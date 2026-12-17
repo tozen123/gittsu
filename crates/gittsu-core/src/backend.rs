@@ -4,7 +4,22 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// A coalesced invalidation hint stamped when the last event arrived, before debouncing.
-pub type ChangeSignal = Arc<dyn Fn(std::time::Instant) + Send + Sync>;
+#[derive(Debug, PartialEq, Eq)]
+pub struct ChangeHint {
+    /// Last event before debounce.
+    pub at: std::time::Instant,
+    /// Complete repository-relative worktree paths, or None for metadata and uncertain events.
+    pub paths: Option<Vec<std::path::PathBuf>>,
+}
+
+impl From<std::time::Instant> for ChangeHint {
+    fn from(at: std::time::Instant) -> Self {
+        Self { at, paths: None }
+    }
+}
+
+/// A nonblocking consumer of repository invalidations.
+pub type ChangeSignal = Arc<dyn Fn(ChangeHint) + Send + Sync>;
 
 /// Keep this subscription alive to receive notifications. Dropping it must be nonblocking.
 pub type RepositoryWatch = Box<dyn Send>;

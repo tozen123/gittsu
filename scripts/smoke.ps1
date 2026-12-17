@@ -12,6 +12,7 @@ $parent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $name = 'gittsu-smoke-' + [Guid]::NewGuid().ToString('N')
 $root = (New-Item -ItemType Directory -Path (Join-Path $parent $name)).FullName
 $previousHome = $env:GITTSU_SMOKE_HOME
+$previousHidden = $env:GITTSU_SMOKE_HIDDEN
 $previousLog = $env:RUST_LOG
 try {
     $env:GITTSU_SMOKE_HOME = $root
@@ -25,7 +26,12 @@ try {
     $recent = Join-Path $root 'gittsu\recent_repositories.txt'
     if ($LiveChanges) { $env:RUST_LOG = 'info,gittsu_git=debug' }
     $launch = @{}
-    if ($Hidden) { $launch.WindowStyle = 'Hidden' }
+    $env:GITTSU_SMOKE_HIDDEN = $null
+    if ($Hidden) {
+        $launch.WindowStyle = 'Hidden'
+        $env:GITTSU_SMOKE_HIDDEN = '1'
+        Write-Output 'Hidden launch checks repository acceptance. Visible frame timing is unavailable.'
+    }
     $process = Start-Process -FilePath $binary -ArgumentList @('--smoke-exit-ms', $DelayMs, ('"' + $fixture + '"')) @launch -RedirectStandardOutput $log -PassThru
     $null = $process.Handle
     if ($LiveChanges) {
@@ -75,9 +81,10 @@ try {
         }
         Write-Output "Observed $($lines.Count) snapshots including startup after 50 external edits."
     }
-    Get-Content -LiteralPath $log | Select-String -Pattern 'first (workspace|repository) frame callback' | ForEach-Object { $_.Line }
+    Get-Content -LiteralPath $log | Select-String -Pattern 'first repository snapshot accepted|first (workspace|repository) frame callback' | ForEach-Object { $_.Line }
     Write-Output "Windows smoke passed with $Files untracked files and an isolated profile."
 } finally {
+    $env:GITTSU_SMOKE_HIDDEN = $previousHidden
     $env:GITTSU_SMOKE_HOME = $previousHome
     $env:RUST_LOG = $previousLog
     $resolved = (Resolve-Path -LiteralPath $root).Path

@@ -387,6 +387,7 @@ mod tests {
 
     fn sample_snapshot(changes: Vec<FileChange>) -> RepositorySnapshot {
         RepositorySnapshot {
+            commit_review: Some(crate::CommitReview([0; 32])),
             summary: RepositorySummary {
                 id: RepositoryId::new("test:repo"),
                 name: "test-repo".to_owned(),

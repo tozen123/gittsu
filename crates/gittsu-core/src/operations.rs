@@ -359,7 +359,7 @@ pub trait GitOperations: Send + Sync {
         ctx: &OperationContext,
     ) -> Result<(), GitError>;
 
-    /// Commits the staged changes with `message`.
+    /// Commits with `message` only if HEAD and staged entries still match the snapshot review.
     ///
     /// # Errors
     ///
@@ -368,6 +368,7 @@ pub trait GitOperations: Send + Sync {
     fn commit(
         &self,
         repo: &RepositorySummary,
+        review: crate::CommitReview,
         message: &CommitMessage,
         ctx: &OperationContext,
     ) -> Result<CommitOutcome, GitError>;

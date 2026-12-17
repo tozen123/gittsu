@@ -186,23 +186,16 @@ impl WorkspaceView {
             match self.state.snapshot() {
                 Some(snap) => {
                     let action = snap.branch.sync_action();
-                    if snap.branch.tracking == gittsu_core::Tracking::Known {
-                        count = match &action {
-                            SyncAction::Push { .. } => snap
-                                .branch
-                                .push_target
-                                .as_ref()
-                                .and_then(|target| target.outgoing),
-                            SyncAction::Pull { behind, .. } => Some(*behind),
-                            _ => None,
-                        };
-                    }
-                    let icon = match action {
-                        SyncAction::PublishRepository | SyncAction::PublishBranch => Icon::Upload,
-                        SyncAction::Pull { .. } => Icon::ArrowDown,
-                        SyncAction::Push { .. } => Icon::ArrowUp,
-                        SyncAction::Fetch { .. } | SyncAction::Unavailable => Icon::RefreshCw,
+                    count = match &action {
+                        SyncAction::Push { ahead, .. } => *ahead,
+                        SyncAction::Pull { behind, .. }
+                            if snap.branch.tracking == gittsu_core::Tracking::Known =>
+                        {
+                            Some(*behind)
+                        }
+                        _ => None,
                     };
+                    let icon = sync_icon(&action);
                     let blocker = match action {
                         SyncAction::PublishRepository => {
                             Some("Create the first commit before publishing")
@@ -230,7 +223,21 @@ impl WorkspaceView {
                         }
                         .into(),
                         match (&action, &snap.branch.push_target) {
-                            _ if snap.branch.tracking != gittsu_core::Tracking::Known => {
+                            (SyncAction::Push { ahead: None, .. }, Some(target)) => {
+                                format!("To {}/{} (count capped)", target.remote, target.branch)
+                            }
+                            (SyncAction::Fetch { .. }, Some(target))
+                                if target.tracking == gittsu_core::Tracking::Unknown
+                                    && snap.branch.tracking == gittsu_core::Tracking::Known =>
+                            {
+                                format!("{}/{} unknown", target.remote, target.branch)
+                            }
+                            (
+                                SyncAction::Pull { .. }
+                                | SyncAction::Fetch { .. }
+                                | SyncAction::Unavailable,
+                                _,
+                            ) if snap.branch.tracking != gittsu_core::Tracking::Known => {
                                 snap.branch.sync_label()
                             }
                             (SyncAction::Push { .. } | SyncAction::PublishBranch, Some(target)) => {
@@ -552,5 +559,14 @@ impl WorkspaceView {
             .with_animation("app-entry", motion::reveal(motion::SNAPPY), |el, t| {
                 el.opacity(0.94 + 0.06 * t)
             })
+    }
+}
+
+fn sync_icon(action: &SyncAction) -> Icon {
+    match action {
+        SyncAction::PublishRepository | SyncAction::PublishBranch => Icon::Upload,
+        SyncAction::Pull { .. } => Icon::ArrowDown,
+        SyncAction::Push { .. } => Icon::ArrowUp,
+        SyncAction::Fetch { .. } | SyncAction::Unavailable => Icon::RefreshCw,
     }
 }

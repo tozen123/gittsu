@@ -9,6 +9,7 @@ fn loads_pending_file_and_commit_diffs_on_demand_and_records_opened_repo(cx: &mu
 
     let repo_path = PathBuf::from("/virtual/lazy-repo");
     let snapshot = RepositorySnapshot {
+        commit_review: Some(gittsu_core::CommitReview([0; 32])),
         summary: RepositorySummary {
             id: RepositoryId::new(format!("local:{}", repo_path.display())),
             name: "lazy-repo".to_owned(),
@@ -353,4 +354,70 @@ fn check_second_commit_file(view: &gpui::Entity<WorkspaceView>, cx: &mut VisualT
         assert_eq!(ws.commit_file, 1);
         assert_eq!(ws.cached_diff_rows.hunks()[0].lines[0].content, "second");
     });
+}
+
+#[gpui::test]
+fn scroll_large_changes_and_both_diff_layouts(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snapshot = backend
+        .load_snapshot(&backend.repositories()[0])
+        .expect("fixture");
+    let hunk = |count| DiffHunk {
+        header: "@@".into(),
+        lines: vec![
+            DiffLine {
+                kind: DiffLineKind::Added,
+                old_line: None,
+                new_line: Some(1),
+                content: "line".into(),
+            };
+            count
+        ]
+        .into(),
+    };
+    let mut changes: Vec<_> = (0..10_000)
+        .map(|i| make_change(&format!("file-{i:04}"), FileDiff::Pending))
+        .collect();
+    changes[0].diff = FileDiff::unified(Arc::from([hunk(200_000)]));
+    changes[9999].diff = FileDiff::unified(vec![hunk(1); 10_000].into());
+    snapshot.changes = changes.into();
+    backend.insert_snapshot(snapshot);
+    let (view, _, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    let profile = std::env::var_os("GITTSU_PROFILE_SCROLL").is_some();
+    if profile {
+        profile_scroll(&view, cx, "Changes", 10_000, |ws| &ws.files_scroll_handle);
+        profile_scroll(&view, cx, "Unified", 200_001, |ws| &ws.diff_scroll_handle);
+        assert!(cx.debug_bounds("diff-row-200000").is_some());
+        click(cx, "file-diff-view-split");
+        profile_scroll(&view, cx, "Split", 200_001, |ws| &ws.diff_scroll_handle);
+        assert!(cx.debug_bounds("split-diff-row-200000").is_some());
+        cx.dispatch_action(ToggleDiffView);
+        cx.run_until_parked();
+    }
+    view.update(cx, |ws, cx| {
+        ws.files_scroll_handle
+            .scroll_to_item(9999, gpui::ScrollStrategy::Bottom);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let row = cx.debug_bounds("file-check-9999").expect("last file");
+    assert!(row.size.height > px(0.));
+    cx.simulate_click(
+        row.center() + gpui::point(px(60.), px(0.)),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(
+            view.read(cx).state().selected_file(),
+            Some(Path::new("file-9999"))
+        );
+    });
+    if profile {
+        profile_scroll(&view, cx, "Unified", 20_000, |ws| &ws.diff_scroll_handle);
+        assert!(cx.debug_bounds("diff-row-19999").is_some());
+        click(cx, "file-diff-view-split");
+        profile_scroll(&view, cx, "Split", 20_000, |ws| &ws.diff_scroll_handle);
+        assert!(cx.debug_bounds("split-diff-row-19999").is_some());
+    }
 }

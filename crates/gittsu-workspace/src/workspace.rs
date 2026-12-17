@@ -64,6 +64,8 @@ pub type ThemePreferenceSaverFn = Arc<dyn Fn(ThemePreference) + Send + Sync>;
 /// supporting native folder pickers, persistence, and repository mutations.
 #[derive(Clone, Default)]
 pub struct WorkspaceServices {
+    /// Explicit command-line folder. Saved repository entries are already roots.
+    pub initial_folder: Option<PathBuf>,
     /// Blocking native folder picker invoked on GPUI's background executor.
     pub pick_folder: Option<FolderPickerFn>,
     /// Persistence hook invoked on GPUI's background executor when a repository opens cleanly.
@@ -94,6 +96,7 @@ pub struct WorkspaceView {
     persistence: Option<Task<()>>,
     repositories: Vec<RepositorySummary>,
     active_repo_id: Option<RepositoryId>,
+    pending_discovery: std::collections::HashSet<RepositoryId>,
     state: RepositoryState,
     theme: Theme,
     theme_preference: ThemePreference,
@@ -203,6 +206,7 @@ impl WorkspaceView {
             review_task: None,
             persistence: None,
             active_repo_id: initial_id,
+            pending_discovery: std::collections::HashSet::new(),
             state: RepositoryState::new(),
             theme,
             theme_preference,
@@ -253,7 +257,9 @@ impl WorkspaceView {
             _subscriptions: subscriptions,
         };
 
-        if view.active_repo_id.is_some() {
+        if let Some(path) = view.services.initial_folder.take() {
+            view.open_repository_path(path, cx);
+        } else if view.active_repo_id.is_some() {
             view.load_active_repository(false, cx);
         }
 
@@ -471,6 +477,7 @@ impl WorkspaceView {
             self.repositories.insert(0, existing);
             self.activate_repository(existing_id, cx);
         } else {
+            self.pending_discovery.insert(id.clone());
             self.repositories.insert(
                 0,
                 RepositorySummary {

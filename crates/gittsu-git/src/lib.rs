@@ -44,6 +44,16 @@ impl GixGitBackend {
     }
 
     pub(crate) fn open_worktree_repo(path: &Path) -> Result<(gix::Repository, PathBuf), GitError> {
+        // Known roots must not even open an enclosing repository's configuration.
+        let repo = gix::open(path).map_err(|err| classify_discover_error(path, &err))?;
+        let root = Self::worktree_root(&repo, path)?;
+        if root != path {
+            return Err(review::stale());
+        }
+        Ok((repo, root))
+    }
+
+    fn discover_worktree(path: &Path) -> Result<PathBuf, GitError> {
         if !path.exists() {
             return Err(GitError::RepositoryNotFound {
                 path: path.to_path_buf(),
@@ -51,7 +61,10 @@ impl GixGitBackend {
         }
 
         let repo = gix::discover(path).map_err(|err| classify_discover_error(path, &err))?;
+        Self::worktree_root(&repo, path)
+    }
 
+    fn worktree_root(repo: &gix::Repository, path: &Path) -> Result<PathBuf, GitError> {
         let Some(workdir) = repo.workdir() else {
             return Err(GitError::UnsupportedRepository {
                 path: path.to_path_buf(),
@@ -59,9 +72,7 @@ impl GixGitBackend {
             });
         };
 
-        let canonical_workdir =
-            std::fs::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
-        Ok((repo, canonical_workdir))
+        std::fs::canonicalize(workdir).map_err(|_| review::stale())
     }
 }
 
@@ -75,7 +86,7 @@ impl GitBackend for GixGitBackend {
     }
 
     fn discover_repository(&self, path: &Path) -> Result<RepositorySummary, GitError> {
-        let (_repo, workdir) = Self::open_worktree_repo(path)?;
+        let workdir = Self::discover_worktree(path)?;
         let name = workdir.file_name().map_or_else(
             || "repository".to_owned(),
             |s| s.to_string_lossy().into_owned(),
@@ -93,8 +104,13 @@ impl GitBackend for GixGitBackend {
 
     fn load_snapshot(&self, summary: &RepositorySummary) -> Result<RepositorySnapshot, GitError> {
         let (repo, workdir) = Self::open_worktree_repo(&summary.path)?;
+        let review = review::commit_review(&repo, &workdir)?;
         let branch = read_branch_info(&repo)?;
         let changes = read_status_changes(&repo)?;
+        let (current, root) = Self::open_worktree_repo(&workdir)?;
+        if review::commit_review(&current, &root)? != review {
+            return Err(review::stale());
+        }
         let commit_history = history::cached_history(&repo, &workdir, &self.history);
 
         let name = workdir.file_name().map_or_else(
@@ -115,6 +131,7 @@ impl GitBackend for GixGitBackend {
         );
 
         Ok(RepositorySnapshot {
+            commit_review: Some(review),
             summary: updated_summary,
             branch,
             changes: Arc::from(changes),
@@ -202,7 +219,7 @@ fn read_branch_info(repo: &gix::Repository) -> Result<BranchInfo, GitError> {
     let name = referent.shorten().to_string();
     let head_id = head.id().map(gix::Id::detach);
     let (upstream, ahead, behind, tracking) = read_upstream(repo, referent, head_id);
-    let target = push_target(repo, &name, upstream.as_deref(), head_id, ahead, behind);
+    let target = push_target(repo, &name, upstream.as_deref(), head_id, ahead, tracking);
     let mut info = BranchInfo::named(name, upstream, ahead, behind);
     info.tracking = tracking;
     info.push_target = target;
@@ -215,7 +232,7 @@ fn push_target(
     upstream: Option<&str>,
     head: Option<gix::ObjectId>,
     ahead: u32,
-    behind: u32,
+    upstream_tracking: Tracking,
 ) -> Option<PushTarget> {
     use gix::remote::Direction::Push;
     use sha2::{Digest, Sha256};
@@ -251,19 +268,24 @@ fn push_target(
     hash.update(policy.as_bytes());
     // A fork can already contain HEAD while the pull upstream is still behind.
     // Reuse the upstream walk in the common single-remote case.
-    let outgoing = if ahead > 0 && behind == 0 && dest != Some(target) {
+    let outgoing = if dest == Some(target) {
+        (upstream_tracking != Tracking::Unknown).then_some(ahead)
+    } else {
         let tracking = format!("refs/remotes/{name}/{target}");
         repo.try_find_reference(tracking.as_str())
             .ok()
             .flatten()
             .and_then(|mut reference| reference.peel_to_id().ok().map(gix::Id::detach))
             .and_then(|tip| count_exclusive_commits(repo, head?, tip))
-            .filter(|count| usize::try_from(*count).is_ok_and(|n| n <= MAX_SYNC_COUNT))
-    } else {
-        Some(ahead)
+    };
+    let tracking = match outgoing {
+        None => Tracking::Unknown,
+        Some(n) if usize::try_from(n).is_ok_and(|n| n > MAX_SYNC_COUNT) => Tracking::Capped,
+        Some(_) => Tracking::Known,
     };
     Some(PushTarget {
-        outgoing,
+        tracking,
+        outgoing: outgoing.filter(|_| tracking == Tracking::Known),
         remote: name.to_owned(),
         branch: target.to_owned(),
         fingerprint: hash.finalize().into(),
@@ -356,7 +378,17 @@ fn read_upstream(
 ) -> (Option<String>, u32, u32, Tracking) {
     let tracking = match repo.branch_remote_tracking_ref_name(branch, gix::remote::Direction::Fetch)
     {
-        None => return (None, 0, 0, Tracking::Known),
+        None => {
+            // A configured merge ref without a usable remote/fetch mapping cannot
+            // establish whether publishing is appropriate.
+            let merge = format!("branch.{}.merge", branch.shorten());
+            let accuracy = if repo.config_snapshot().string(merge.as_str()).is_some() {
+                Tracking::Unknown
+            } else {
+                Tracking::Known
+            };
+            return (None, 0, 0, accuracy);
+        }
         Some(Err(_)) => {
             tracing::warn!("failed to resolve upstream tracking branch");
             return (None, 0, 0, Tracking::Unknown);

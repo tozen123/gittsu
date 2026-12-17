@@ -8,12 +8,22 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Sessions {
     drafts: HashMap<RepositoryId, (CommitMessage, (u64, u64))>,
+    // Restoring input widgets advances their counters without editing the saved draft.
+    restored: Option<((u64, u64), (u64, u64))>,
     pub(super) notices: HashMap<RepositoryId, NoticeState>,
     pub(super) activities: HashMap<RepositoryId, StatusActivity>,
 }
 
 impl WorkspaceView {
     pub(super) fn draft_revision(&self, cx: &App) -> (u64, u64) {
+        let current = self.input_revision(cx);
+        match self.sessions.restored {
+            Some((restored, saved)) if current == restored => saved,
+            _ => current,
+        }
+    }
+
+    fn input_revision(&self, cx: &App) -> (u64, u64) {
         (
             self.inputs.commit_summary.read(cx).revision(),
             self.inputs.commit_description.read(cx).revision(),
@@ -73,13 +83,9 @@ impl WorkspaceView {
                 self.sessions.activities.insert(old, activity);
             }
         }
-        let draft = self
-            .sessions
-            .drafts
-            .remove(&id)
-            .map(|(m, _)| m)
-            .unwrap_or_default();
+        let (draft, revision) = self.sessions.drafts.remove(&id).unwrap_or_default();
         self.set_draft(draft, cx);
+        self.sessions.restored = Some((self.input_revision(cx), revision));
         self.notice = self.sessions.notices.remove(&id);
         self.last_activity = self.sessions.activities.remove(&id);
         if self.last_activity.is_some() {

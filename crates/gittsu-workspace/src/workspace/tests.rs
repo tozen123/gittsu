@@ -31,6 +31,7 @@ fn make_change(path: &str, diff: FileDiff) -> FileChange {
 
 fn make_snapshot(id: &str, name: &str, files: &[&str]) -> RepositorySnapshot {
     RepositorySnapshot {
+        commit_review: Some(gittsu_core::CommitReview([0; 32])),
         summary: RepositorySummary {
             id: RepositoryId::new(id),
             name: name.to_owned(),
@@ -55,6 +56,10 @@ fn make_snapshot(id: &str, name: &str, files: &[&str]) -> RepositorySnapshot {
 }
 
 struct SequencedBackend {
+    discovery: Option<RepositorySummary>,
+    discoveries: AtomicUsize,
+    roots: Mutex<Vec<RepositorySummary>>,
+    diff_reads: AtomicUsize,
     signals: Mutex<Vec<gittsu_core::ChangeSignal>>,
     responses: Mutex<Vec<Result<RepositorySnapshot, GitError>>>,
 }
@@ -62,8 +67,12 @@ struct SequencedBackend {
 impl SequencedBackend {
     fn new(responses: Vec<Result<RepositorySnapshot, GitError>>) -> Self {
         Self {
+            discovery: None,
+            discoveries: AtomicUsize::default(),
+            roots: Mutex::default(),
             responses: Mutex::new(responses),
             signals: Mutex::default(),
+            diff_reads: AtomicUsize::default(),
         }
     }
 }
@@ -79,12 +88,16 @@ impl GitBackend for SequencedBackend {
     }
 
     fn discover_repository(&self, path: &Path) -> Result<RepositorySummary, GitError> {
-        Err(GitError::RepositoryNotFound {
-            path: path.to_path_buf(),
-        })
+        self.discoveries.fetch_add(1, Ordering::SeqCst);
+        self.discovery
+            .clone()
+            .ok_or_else(|| GitError::RepositoryNotFound {
+                path: path.to_path_buf(),
+            })
     }
 
     fn load_snapshot(&self, summary: &RepositorySummary) -> Result<RepositorySnapshot, GitError> {
+        self.roots.lock().expect("roots").push(summary.clone());
         let mut guard = self.responses.lock().expect("lock poisoned");
         if guard.is_empty() {
             return Err(GitError::RepositoryNotFound {
@@ -100,6 +113,7 @@ impl GitBackend for SequencedBackend {
         _change: &FileChange,
         _side: DiffSide,
     ) -> Result<FileDiff, GitError> {
+        self.diff_reads.fetch_add(1, Ordering::SeqCst);
         Ok(FileDiff::Unavailable {
             reason: "test".to_owned(),
         })
@@ -293,4 +307,29 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx.debug_bounds(selector).expect("selector should render");
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+}
+
+// Includes GPUI layout and test dispatcher work, excludes native GPU presentation.
+fn profile_scroll(
+    view: &gpui::Entity<WorkspaceView>,
+    cx: &mut VisualTestContext,
+    label: &str,
+    rows: usize,
+    handle: fn(&WorkspaceView) -> &UniformListScrollHandle,
+) {
+    let mut samples = Vec::with_capacity(60);
+    for step in 1..=60 {
+        let start = std::time::Instant::now();
+        view.update(cx, |ws, cx| {
+            handle(ws).scroll_to_item(rows * step / 60 - 1, gpui::ScrollStrategy::Bottom);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        samples.push(start.elapsed().as_micros());
+    }
+    samples.sort_unstable();
+    println!(
+        "Headless {label}, {rows} rows, 60 updates, median {} us, p95 {} us",
+        samples[30], samples[56]
+    );
 }
