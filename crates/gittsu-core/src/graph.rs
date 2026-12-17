@@ -31,6 +31,8 @@ pub struct GraphEdge {
 /// Precomputed graph geometry for a single row in [`CommitGraph`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphRow {
+    /// Local width including crossing edges, independent of wider rows elsewhere.
+    pub lane_count: usize,
     /// Zero-based swimlane column of this commit's node.
     pub lane: usize,
     /// Stable color slot index for this commit's node and primary rail.
@@ -190,6 +192,7 @@ pub fn build_commit_graph(commits: &[CommitSummary]) -> CommitGraph {
     let mut rows = Vec::with_capacity(commits.len());
     let mut max_lanes: usize = 1;
 
+    let visible: std::collections::HashSet<_> = commits.iter().map(|c| c.id.as_str()).collect();
     for commit in commits {
         let matching: Vec<usize> = active
             .iter()
@@ -247,27 +250,24 @@ pub fn build_commit_graph(commits: &[CommitSummary]) -> CommitGraph {
             &commit.parents,
             &mut next_color,
         );
+        // Before trimming, the slots span both entering and departing edges.
+        let lane_count = active.len();
+        // Draw an open half-edge at a history boundary, but never keep waiting
+        // for an absent parent through unrelated rows.
+        for edge in &outgoing {
+            let slot = &mut active[edge.to_lane];
+            if slot
+                .as_ref()
+                .is_some_and(|lane| !visible.contains(lane.expected_oid.as_str()))
+            {
+                *slot = None;
+            }
+        }
         trim_trailing_empty(&mut active);
 
-        max_lanes = max_lanes
-            .max(commit_lane + 1)
-            .max(pass_through.iter().map(|l| l.lane + 1).max().unwrap_or(0))
-            .max(
-                incoming
-                    .iter()
-                    .map(|e| e.from_lane.max(e.to_lane) + 1)
-                    .max()
-                    .unwrap_or(0),
-            )
-            .max(
-                outgoing
-                    .iter()
-                    .map(|e| e.from_lane.max(e.to_lane) + 1)
-                    .max()
-                    .unwrap_or(0),
-            );
-
+        max_lanes = max_lanes.max(lane_count);
         rows.push(GraphRow {
+            lane_count,
             lane: commit_lane,
             color_index: commit_color,
             is_merge: commit.is_merge(),
@@ -317,6 +317,19 @@ mod tests {
         assert!(graph.is_empty());
         assert_eq!(graph.len(), 0);
         assert_eq!(graph.max_lanes(), 0);
+    }
+
+    #[test]
+    fn missing_parents_do_not_leave_rails_across_unrelated_rows() {
+        let graph = build_commit_graph(&[
+            make_commit("merge", &["outside", "other"]),
+            make_commit("next", &["base"]),
+            make_commit("base", &[]),
+        ]);
+        assert_eq!(graph.rows()[0].lane_count, 2);
+        assert_eq!(graph.rows()[1].lane_count, 1);
+        assert_eq!(graph.rows()[1].lane, 0);
+        assert_eq!(graph.rows()[1].pass_through.len(), 0);
     }
 
     #[test]

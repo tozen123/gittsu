@@ -87,6 +87,7 @@ impl WorkspaceView {
             .map(|s| (s.history.clone(), Arc::clone(&self.cached_commit_graph)));
         self.state.begin_load(same_repository);
         if !same_repository {
+            self.history_layout = history::HistoryLayout::Compact;
             self.clear_diff_cache();
         }
         cx.notify();

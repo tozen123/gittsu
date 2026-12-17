@@ -66,7 +66,7 @@ Windows x64 release example, December 2026. The timings include index constructi
 | 200,000 lines | 44 ns | 493,630 ns |
 | 10,000 short hunks | 8,746 ns | 1,103,800 ns |
 
-For 200 commits, median graph preparation took 54,228 ns at one lane, 112,973 ns at eight lanes and 236,013 ns at 32 lanes. Unchanged shared history reuses the accepted graph. Split preparation scans the lines once on demand, storing a header and contiguous runs rather than an entry for each line. Alternating edits can still require memory proportional to the number of lines.
+With compact History rows, median preparation for 200 commits took 50,170 ns at one lane, 87,577 ns at eight lanes and 151,950 ns at 32 lanes. Compact and Full graph share this geometry. Unchanged shared history reuses the accepted graph. Split preparation scans the lines once on demand, storing a header and contiguous runs rather than an entry for each line. Alternating edits can still require memory proportional to the number of lines.
 
 ### Windows release smoke after the history changes
 

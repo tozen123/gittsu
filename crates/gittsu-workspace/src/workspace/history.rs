@@ -1,17 +1,25 @@
 //! History viewport, ref badges and graph presentation.
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HistoryLayout {
+    Compact,
+    Full,
+}
+
+#[derive(Clone, Copy)]
+struct RowSpace {
+    graph: f32,
+    width: f32,
+}
+
 impl WorkspaceView {
     pub(super) fn render_history_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
 
         if self.state.load_state().is_loading() && self.state.snapshot().is_none() {
-            return LoadingState::new(
-                "Loading history",
-                "Reading commit summariesÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦",
-                theme,
-            )
-            .into_any_element();
+            return LoadingState::new("Loading history", "Reading commit summaries...", theme)
+                .into_any_element();
         }
 
         if self.state.load_state().error().is_some() {
@@ -51,26 +59,23 @@ impl WorkspaceView {
                 .into_any_element(),
         }
     }
-    fn render_history_rows(
+
+    fn commit_list(
         &self,
         count: usize,
-        reason: Option<String>,
+        space: RowSpace,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let theme = self.theme;
-        let min_width = CommitGraphCell::column_width(self.cached_commit_graph.max_lanes()) + 160.0;
-        let wide = min_width > self.sidebar_width - 1.0;
-        let list = uniform_list(
+    ) -> impl IntoElement + use<> {
+        uniform_list(
             "commit-history-list",
             count,
-            cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 let Some(snapshot) = this.state.snapshot() else {
                     return Vec::new();
                 };
                 let commits = snapshot.history.commits();
                 let selected_id = this.state.selected_commit();
                 let theme = this.theme;
-                let max_lanes = this.cached_commit_graph.max_lanes();
 
                 range
                     .filter_map(|ix| {
@@ -81,7 +86,7 @@ impl WorkspaceView {
                             ix,
                             commit,
                             graph_row,
-                            max_lanes,
+                            space,
                             is_selected,
                             &theme,
                             cx,
@@ -92,36 +97,86 @@ impl WorkspaceView {
         )
         .track_scroll(&self.commits_scroll_handle)
         .size_full()
-        .min_w(px(min_width));
+        .min_w(px(space.width))
+    }
+
+    fn render_history_rows(
+        &self,
+        count: usize,
+        reason: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = self.theme;
+        let available = self.sidebar_width - 1.0;
+        let natural = CommitGraphCell::column_width(self.cached_commit_graph.max_lanes());
+        // Clip between lane centers so the last visible node stays intact.
+        let pitch = gittsu_ui::GRAPH_LANE_WIDTH;
+        let padding = gittsu_ui::GRAPH_PADDING_X;
+        let budget = padding + ((available * 0.4 - padding) / pitch).floor() * pitch;
+        let wide = natural > budget;
+        let full = wide && self.history_layout == HistoryLayout::Full;
+        let space = RowSpace {
+            graph: if full { natural } else { budget },
+            width: if full {
+                available.max(natural + 180.0)
+            } else {
+                available
+            },
+        };
+        let list = self.commit_list(count, space, cx);
         // The sidebar slot is a block. Give the virtual list a definite viewport
         // and reserve space for the optional history limit notice.
         div()
             .size_full()
             .flex()
             .flex_col()
-            .when_some(reason, |el, reason| {
+            .when(reason.is_some() || wide, |el| {
                 el.child(
                     div()
+                        .flex()
+                        .items_center()
                         .flex_shrink_0()
-                        .text_size(px(theme.typography.caption))
-                        .p(px(Spacing::SM))
-                        .debug_selector(|| "history-limit".to_owned())
-                        .child(reason),
-                )
-            })
-            .when(wide, |el| {
-                el.child(
-                    div()
-                        .flex_shrink_0()
+                        .px(px(Spacing::XS))
+                        .py(px(2.0))
                         .text_size(px(theme.typography.caption))
                         .text_color(theme.colors.text_muted)
-                        .px(px(Spacing::SM))
-                        .child("Scroll sideways for more lanes"),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .debug_selector(|| "history-limit".to_owned())
+                                .child(reason.unwrap_or_default()),
+                        )
+                        .when(wide, |bar| {
+                            bar.child(
+                                Button::new(
+                                    "history-layout",
+                                    if full { "Compact" } else { "Full graph" },
+                                    theme,
+                                )
+                                .compact()
+                                .variant(ButtonVariant::Subtle)
+                                .on_click(cx.listener(
+                                    move |ws, _, _, cx| {
+                                        ws.history_layout = if full {
+                                            HistoryLayout::Compact
+                                        } else {
+                                            HistoryLayout::Full
+                                        };
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        }),
                 )
             })
             .child(
                 div()
-                    .id("history-viewport")
+                    .id(if full {
+                        "history-expanded"
+                    } else {
+                        "history-viewport"
+                    })
                     .debug_selector(|| "history-viewport".to_owned())
                     .flex_1()
                     .min_h_0()
@@ -160,43 +215,74 @@ impl gittsu_ui::GraphCellPaths for RowPaths {
     }
 }
 
-fn build_graph_cell(
-    row: &GraphRow,
-    max_lanes: usize,
-    is_selected: bool,
-    theme: &Theme,
-) -> impl IntoElement + use<> {
-    CommitGraphCell::new(
+fn graph_width(row: &GraphRow, space: RowSpace) -> f32 {
+    CommitGraphCell::column_width(row.lane_count).min(space.graph)
+}
+
+fn build_graph_cell(row: &GraphRow, space: RowSpace, selected: bool, theme: &Theme) -> Div {
+    let width = graph_width(row, space);
+    let cell = CommitGraphCell::new(
         row.lane,
         row.color_index,
         row.is_merge,
-        is_selected,
+        selected,
         row.has_incoming,
-        max_lanes,
+        row.lane_count,
         *theme,
     )
-    .with_paths(RowPaths(row.clone()))
+    .with_paths(RowPaths(row.clone()));
+    // Keep rails aligned on the left. Label an off-screen node with its actual lane
+    // instead of moving it onto another branch.
+    let outside = CommitGraphCell::column_width(row.lane + 1) - gittsu_ui::GRAPH_PADDING_X > width;
+    div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .w(px(width))
+        .h_full()
+        .overflow_hidden()
+        .child(cell)
+        .when(outside, |el| {
+            el.relative().child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .rounded_sm()
+                    .px(px(3.))
+                    .text_size(px(theme.typography.caption))
+                    .bg(if selected {
+                        theme.colors.surface_selected
+                    } else {
+                        theme.colors.surface
+                    })
+                    .text_color(
+                        theme.colors.graph_lanes[row.color_index % theme.colors.graph_lanes.len()],
+                    )
+                    .child(format!("L{}", row.lane + 1)),
+            )
+        })
 }
 
 fn render_commit_row(
     index: usize,
     commit: &CommitSummary,
     graph_row: Option<&GraphRow>,
-    max_lanes: usize,
+    space: RowSpace,
     is_selected: bool,
     theme: &Theme,
     cx: &mut Context<WorkspaceView>,
 ) -> gpui::Stateful<gpui::Div> {
     let colors = theme.colors;
-    let typography = theme.typography;
     let commit_id = commit.id.clone();
-    let graph_cell = graph_row.map(|row| build_graph_cell(row, max_lanes, is_selected, theme));
-
+    let text_width = space.width - graph_row.map_or(0.0, |row| graph_width(row, space));
     div()
         .id(("commit-row", index))
         .debug_selector(move || format!("commit-row-{index}"))
         .role(Role::ListItem)
-        .aria_label(commit.summary.clone())
+        .aria_label(format!(
+            "{}, {}, {}",
+            commit.summary, commit.author_name, commit.short_id
+        ))
         .flex()
         .items_center()
         .w_full()
@@ -208,89 +294,51 @@ fn render_commit_row(
         })
         .cursor_pointer()
         .hover(move |style| {
-            if is_selected {
-                style.bg(colors.surface_selected)
+            style.bg(if is_selected {
+                colors.surface_selected
             } else {
-                style.bg(colors.surface_hover)
-            }
+                colors.surface_hover
+            })
         })
-        .on_click(cx.listener(move |view, _, _, cx| {
-            view.select_commit(&commit_id, cx);
-        }))
-        .children(graph_cell)
-        .child(
-            div()
-                .debug_selector(move || format!("commit-text-{index}"))
-                .flex()
-                .flex_col()
-                .justify_center()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .pr(px(Spacing::MD))
-                .gap(px(Spacing::XS))
-                .border_b_1()
-                .border_color(colors.border_subtle)
-                .child(render_commit_summary_line(commit, is_selected, theme))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(Spacing::SM))
-                        .text_size(px(typography.caption))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(Spacing::SM))
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .text_color(colors.accent_text)
-                                        .child(commit.short_id.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .whitespace_nowrap()
-                                        .text_color(colors.text_secondary)
-                                        .child(commit.author_name.clone()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(colors.text_muted)
-                                .child(commit.timestamp_display.clone()),
-                        ),
-                ),
-        )
+        .on_click(cx.listener(move |view, _, _, cx| view.select_commit(&commit_id, cx)))
+        .children(graph_row.map(|row| build_graph_cell(row, space, is_selected, theme)))
+        .child(render_commit_line(
+            index,
+            commit,
+            is_selected,
+            text_width,
+            theme,
+        ))
 }
 
-fn render_commit_summary_line(commit: &CommitSummary, is_selected: bool, theme: &Theme) -> Div {
+fn render_commit_line(
+    index: usize,
+    commit: &CommitSummary,
+    selected: bool,
+    width: f32,
+    theme: &Theme,
+) -> Div {
     let colors = theme.colors;
-    let typography = theme.typography;
-    let visible_refs = commit.refs.iter().take(2);
-    let extra_refs = commit.refs.len().saturating_sub(2);
-
+    let label = commit.refs.first();
+    let author = width >= if label.is_some() { 350. } else { 220. };
     div()
+        .debug_selector(move || format!("commit-text-{index}"))
         .flex()
         .items_center()
-        .gap(px(Spacing::XS))
-        .w_full()
+        .flex_1()
         .min_w_0()
+        .overflow_hidden()
+        .pr(px(Spacing::XS))
+        .gap(px(Spacing::XS))
         .child(
             div()
-                .flex_1()
+                .debug_selector(move || format!("commit-subject-{index}"))
                 .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
-                .text_size(px(typography.body))
-                .font_weight(if is_selected {
+                .text_size(px(theme.typography.body))
+                .font_weight(if selected {
                     gpui::FontWeight::SEMIBOLD
                 } else {
                     gpui::FontWeight::MEDIUM
@@ -298,20 +346,51 @@ fn render_commit_summary_line(commit: &CommitSummary, is_selected: bool, theme: 
                 .text_color(colors.text_primary)
                 .child(commit.summary.clone()),
         )
-        .children(visible_refs.map(|commit_ref| {
-            let tone = match commit_ref.kind {
-                CommitRefKind::Head => StatusTone::Accent,
-                CommitRefKind::LocalBranch => StatusTone::Success,
-                CommitRefKind::Tag => StatusTone::Warning,
-                CommitRefKind::RemoteBranch => StatusTone::Muted,
+        .when(author, |line| {
+            line.child(
+                div()
+                    .max_w(px(width * 0.23))
+                    .flex_shrink_0()
+                    .text_size(px(theme.typography.caption))
+                    .text_color(colors.text_muted)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(commit.author_name.clone()),
+            )
+        })
+        .child(div().flex_1().min_w_0())
+        .when_some(label, |line, label| {
+            let color = match label.kind {
+                CommitRefKind::Head => colors.accent_text,
+                CommitRefKind::LocalBranch => colors.success,
+                CommitRefKind::Tag => colors.warning,
+                CommitRefKind::RemoteBranch => colors.text_secondary,
             };
-            StatusBadge::new(commit_ref.name.clone(), tone, *theme)
-        }))
-        .when(extra_refs > 0, |el| {
-            el.child(StatusBadge::new(
-                format!("+{extra_refs}"),
-                StatusTone::Muted,
-                *theme,
-            ))
+            let extra = commit.refs.len() - 1;
+            line.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .max_w(px((width * 0.36).min(160.)))
+                    .rounded_full()
+                    .px(px(Spacing::XS))
+                    .gap(px(2.))
+                    .bg(color.opacity(0.14))
+                    .text_color(color)
+                    .text_size(px(theme.typography.caption))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(label.name.clone()),
+                    )
+                    .when(extra > 0, |pill| {
+                        pill.child(div().flex_shrink_0().child(format!("+{extra}")))
+                    }),
+            )
         })
 }

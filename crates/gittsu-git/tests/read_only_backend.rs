@@ -539,7 +539,9 @@ fn commit_history_populates_parents_refs_and_multi_lane_merge_graph() -> Result<
         .iter()
         .find(|commit| commit.summary == "merge feature")
         .expect("merge commit");
+    // A ready merge side should be adjacent to the merge, before the mainline continues.
     assert_eq!(merge_commit.parents.len(), 2);
+    assert_eq!(commits[1].id, merge_commit.parents[1]);
     assert!(merge_commit.is_merge());
     assert!(merge_commit.refs.iter().any(|r| r.name == "main"));
     assert!(merge_commit.refs.iter().any(|r| r.name == "v1.0"));

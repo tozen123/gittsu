@@ -72,6 +72,11 @@ fn capped_wide_history_keeps_a_clickable_viewport_and_reuses_geometry(cx: &mut T
             ..base.clone()
         })
         .collect();
+    commits[1].summary = "A long but legible commit subject that must remain visible".into();
+    commits[1].refs = Arc::from([gittsu_core::CommitRef {
+        kind: CommitRefKind::Head,
+        name: "feature/a-very-long-branch-name".into(),
+    }]);
     commits[0].parents = (1..=8).map(|i| format!("commit-{i}")).collect();
     snapshot.history = CommitHistory::Partial {
         commits: commits.into(),
@@ -89,7 +94,15 @@ fn capped_wide_history_keeps_a_clickable_viewport_and_reuses_geometry(cx: &mut T
     let viewport = cx.debug_bounds("history-viewport").expect("viewport");
     let row = cx.debug_bounds("commit-row-1").expect("row");
     assert!(viewport.size.height > row.size.height);
-    assert!(row.size.width > viewport.size.width);
+    assert!(row.size.width <= viewport.size.width);
+    assert!(row.size.height <= px(26.));
+    let subject = cx.debug_bounds("commit-subject-1").expect("subject");
+    assert!(subject.size.width >= px(64.));
+    assert!(subject.origin.x + subject.size.width <= viewport.origin.x + viewport.size.width);
+    click(cx, "history-layout");
+    let expanded = cx.debug_bounds("commit-row-1").expect("expanded row");
+    assert!(expanded.size.width > viewport.size.width);
+    click(cx, "history-layout");
     assert!(row.origin.y >= notice.origin.y + notice.size.height);
     cx.simulate_click(
         gpui::point(viewport.center().x, row.center().y),

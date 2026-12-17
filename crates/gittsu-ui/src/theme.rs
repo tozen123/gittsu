@@ -307,7 +307,7 @@ impl ControlMetrics {
     /// Fixed row height for virtualized file list entries.
     pub const FILE_ROW_HEIGHT: f32 = 34.0;
     /// Fixed row height for virtualized commit list entries.
-    pub const COMMIT_ROW_HEIGHT: f32 = 54.0;
+    pub const COMMIT_ROW_HEIGHT: f32 = 24.0;
     /// Fixed row height for virtualized unified diff lines and hunk banners.
     pub const DIFF_ROW_HEIGHT: f32 = 22.0;
     /// Corner radius for standard controls.

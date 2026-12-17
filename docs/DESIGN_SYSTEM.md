@@ -11,7 +11,7 @@ gittsu has a calm, warm, high-clarity native desktop look:
 - **One Font Everywhere:** Every component (toolbar, sidebar rows, buttons, badges, commit panel) and the diff viewer render with the same monospaced family. See [Typography](#typography-typography).
 - **Tonal Hierarchy over Heavy Borders:** Panes and controls are separated mainly by subtle warm tonal shifts and low-contrast `1px` hairlines, not heavy outlines or drop shadows.
 - **Code-Tool Clarity:** Uncluttered toolbars, scannable file and commit rows, muted semantic Git badges, and crisp unified diffs.
-- **Compact Native Density:** Consistent control heights (`52px` two-line toolbar, `28px` buttons, `34px` file rows, `54px` commit rows, `22px` diff rows), no decorative chrome, and SVG icons only (never emoji or Unicode glyphs).
+- **Compact Native Density:** Consistent control heights (`52px` two-line toolbar, `28px` buttons, `34px` file rows, `24px` commit rows, `22px` diff rows), no decorative chrome, and SVG icons only (never emoji or Unicode glyphs).
 
 ## Application Header
 
@@ -195,7 +195,9 @@ Unified diff layout designed for long reading sessions:
 
 ## History sidebar
 
-Each commit row reserves a fixed-height canvas and a text column. Keep one distinct x coordinate per lane in both themes. A ring marks a merge. A wide graph scrolls horizontally with the commit text. The viewport retains its height under the overflow hint and incomplete-history notice. Reference badges show the first two labels and the remaining count. Empty, unavailable and partial history have separate presentations.
+Each 24 px row places the subject beside its own graph, followed by the author when space permits and one reference badge with a count of additional labels. Keep lane centers 11 px apart in both themes. A ring marks a merge.
+
+Compact mode limits the graph to 40% of the sidebar and clips between lanes. A colored lane number identifies a node beyond the visible area. **Full graph** exposes all lanes with horizontal scrolling. **Compact** restores the default layout. Keep the list usable below the toggle and any incomplete-history notice. Empty, unavailable and partial history have separate presentations.
 
 ## Split diff
 

@@ -1,6 +1,6 @@
 //! Read-only commit history traversal and on-demand commit diff inspection via `gix`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -290,21 +290,23 @@ fn order_history(commits: Vec<CommitSummary>) -> Result<Arc<[CommitSummary]>, Gi
                 .collect()
         })
         .collect();
-    let mut ready: BTreeSet<_> = children
+    // Follow newly unlocked parents before unrelated tips, visiting merge sides first.
+    let mut ready: Vec<_> = children
         .iter()
         .enumerate()
+        .rev()
         .filter_map(|(i, &n)| (n == 0).then_some(i))
         .collect();
     let mut slots: Vec<_> = commits.into_iter().map(Some).collect();
     let mut ordered = Vec::with_capacity(slots.len());
-    while let Some(i) = ready.pop_first() {
+    while let Some(i) = ready.pop() {
         if let Some(commit) = slots[i].take() {
             ordered.push(commit);
         }
         for &p in &parents[i] {
             children[p] -= 1;
             if children[p] == 0 {
-                ready.insert(p);
+                ready.push(p);
             }
         }
     }

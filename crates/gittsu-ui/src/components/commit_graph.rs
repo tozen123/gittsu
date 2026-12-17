@@ -8,11 +8,11 @@ use gpui::{
 use crate::theme::{ControlMetrics, Theme};
 
 /// Horizontal spacing between adjacent graph swimlanes in logical pixels.
-pub const GRAPH_LANE_WIDTH: f32 = 14.0;
+pub const GRAPH_LANE_WIDTH: f32 = 11.0;
 /// Left and right horizontal inset inside the graph column.
-pub const GRAPH_PADDING_X: f32 = 8.0;
+pub const GRAPH_PADDING_X: f32 = 6.0;
 
-const RAIL_STROKE_WIDTH: f32 = 1.75;
+const RAIL_STROKE_WIDTH: f32 = 1.5;
 const NODE_RADIUS: f32 = 3.75;
 const MERGE_NODE_RADIUS: f32 = 4.25;
 const NODE_HALO_EXTRA: f32 = 1.5;
