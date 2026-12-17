@@ -194,6 +194,7 @@ fn presentation_modules_delegate_loading_and_projection() {
         "changes",
         "toolbar",
         "main_pane",
+        "commit_detail",
         "overlays",
     ] {
         let file = src.join(format!("{module}.rs"));

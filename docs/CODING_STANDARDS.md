@@ -32,6 +32,9 @@ gittsu follows strict Rust systems engineering practices focused on correctness,
 
 ## GPUI Rendering & Async Rules
 
+- Scope asynchronous invalidation to the intent being replaced. A read refresh can supersede an older snapshot while a pending user choice remains valid. Check both the originating repository and the appropriate generation.
+- When introducing automatic work on focus, timers or filesystem events, exercise existing user flows that can overlap it. Use real controls and deterministic completion ordering. Verify the resulting repository or visible data, cancellation and a superseding user action. A callback invocation alone does not establish success.
+
 - `Render::render` and `RenderOnce::render` must be pure projections of existing state into GPUI elements and event handlers.
 - Never run Git operations, filesystem reads, sorting of large collections, or lock waits inside `render`.
 - Never clone full repository snapshots per frame.

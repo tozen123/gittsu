@@ -506,6 +506,10 @@ fn aggregate_commit_limit_preserves_the_complete_path_list() -> Result<(), GitEr
     let snapshot = backend.load_snapshot(&summary)?;
     let detail = backend.load_commit_detail(&summary, &snapshot.history.commits()[0].id)?;
     assert_eq!(detail.changed_files.len(), 52);
+    assert!(matches!(
+        detail.file_preview(51),
+        FileDiff::Unavailable { .. }
+    ));
     assert!(
         matches!(detail.diff,FileDiff::Unified{ref hunks,..} if hunks.len()==2 && hunks[0].lines[0].content.contains("aggregate"))
     );
@@ -770,5 +774,34 @@ fn live_watch_observes_linked_worktree_index_and_common_refs() -> Result<(), Git
     repo.git(&["tag", "shared-tag"]);
     rx.recv_timeout(std::time::Duration::from_secs(6))
         .expect("shared ref");
+    Ok(())
+}
+
+#[test]
+fn commit_previews_keep_duplicate_filenames_and_totals_separate() -> Result<(), GitError> {
+    let repo = TempRepo::init();
+    repo.write_file("a/file", "old\n");
+    repo.commit_all("base");
+    repo.write_file("a/file", "new\n");
+    repo.write_file("b/file", "second\nline\n");
+    repo.commit_all("two files");
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(repo.path())?;
+    let snapshot = backend.load_snapshot(&summary)?;
+    let detail = backend.load_commit_detail(&summary, &snapshot.history.commits()[0].id)?;
+    assert_eq!(
+        detail.changed_files.as_ref(),
+        &[Path::new("a/file"), Path::new("b/file")]
+    );
+    assert_eq!(
+        detail.statuses.as_ref(),
+        &[
+            gittsu_core::FileStatus::Modified,
+            gittsu_core::FileStatus::Added
+        ]
+    );
+    assert_unified_counts(&detail.diff, 3, 1);
+    assert_unified_counts(detail.file_preview(0), 1, 1);
+    assert_unified_counts(detail.file_preview(1), 2, 0);
     Ok(())
 }

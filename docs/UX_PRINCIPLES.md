@@ -27,6 +27,10 @@ Keep the repository, branch, selected side and intended action visible together.
 
 See [design system](DESIGN_SYSTEM.md) for component states, spacing, typography and theme tokens.
 
+## Reviewing a commit
+
+Start with the first changed file. Keep the selected path and layout through a refresh of the same commit. Distinguish the selected file’s line counts from the commit totals and identify partial results. Keep commit details read-only and give the message, file list and diff independent scrolling.
+
 ## Compact workspace
 
 Keep the toolbar directly above Changes and History. Reserve the bottom bar for branch and working-tree status, progress and repository-specific results. Show failures before previous success and provide Details and Dismiss for errors and cancellations. Expanding details must preserve the viewport. Keep the status bar free of diff controls.

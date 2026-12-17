@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gittsu_core::{
     CommitDetail, CommitHistory, CommitRef, CommitRefKind, CommitSummary, DiffHunk, DiffLine,
-    DiffLineKind, FileDiff, GitError,
+    DiffLineKind, FileDiff, FileStatus, GitError,
 };
 use gix::bstr::BStr;
 use gix::object::tree::diff::ChangeDetached;
@@ -371,64 +371,48 @@ pub fn load_commit_detail(
 
     let mut changed_files = Vec::with_capacity(changes.len());
     let mut hunks = Vec::new();
-    let mut line_budget = 200_000usize;
-    let mut byte_budget = 8 * 1024 * 1024usize;
-
-    for (index, change) in changes.iter().enumerate() {
+    let mut budget = PreviewBudget {
+        lines: 200_000,
+        bytes: 8 * 1024 * 1024,
+    };
+    let mut statuses = Vec::with_capacity(changes.len());
+    let mut previews = Vec::new();
+    for change in &changes {
+        // Tree traversal reports changed directories as well as their leaf entries.
+        if change.entry_mode().is_tree() {
+            continue;
+        }
         let (path_bstr, old_id, new_id) = extract_change_blobs(change);
         let path = crate::bstr_to_pathbuf(path_bstr)?;
-        let display_path = gittsu_core::model::format_display_path(&path);
+        statuses.push(match change {
+            ChangeDetached::Addition { .. } | ChangeDetached::Rewrite { copy: true, .. } => {
+                FileStatus::Added
+            }
+            ChangeDetached::Deletion { .. } => FileStatus::Deleted,
+            ChangeDetached::Modification { .. } => FileStatus::Modified,
+            ChangeDetached::Rewrite { .. } => FileStatus::Renamed,
+        });
+        if previews.len() < MAX_COMMIT_DIFF_FILES && budget.lines > 0 {
+            let display = gittsu_core::model::format_display_path(&path);
+            let preview = if change.entry_mode().is_commit() {
+                FileDiff::Unavailable {
+                    reason: "Submodule pointer changed.".into(),
+                }
+            } else {
+                budget.preview(repo, old_id, new_id, &display)?
+            };
+            match &preview {
+                FileDiff::Unified { hunks: file, .. } => hunks.extend(file.iter().cloned()),
+                FileDiff::Unavailable { reason } => hunks.push(placeholder_hunk(&display, reason)),
+                _ => {}
+            }
+            previews.push(preview);
+        }
         changed_files.push(path);
-
-        if index >= MAX_COMMIT_DIFF_FILES || line_budget == 0 {
-            continue;
-        }
-
-        let read_side = |id| match id {
-            Some(id) => read_blob_capped(repo, id),
-            None => Ok(Some(Vec::new())),
-        };
-        let old_bytes = read_side(old_id)?;
-        let new_bytes = read_side(new_id)?;
-
-        let (Some(before), Some(after)) = (old_bytes, new_bytes) else {
-            hunks.push(placeholder_hunk(
-                &display_path,
-                "File omitted: exceeds 1 MiB inline diff limit.",
-            ));
-            continue;
-        };
-
-        if is_binary_content(&before) || is_binary_content(&after) {
-            hunks.push(placeholder_hunk(
-                &display_path,
-                "Binary file changed (inline text diff unavailable).",
-            ));
-            continue;
-        }
-
-        let size = before.len() + after.len();
-        let lines = before.iter().chain(&after).filter(|&&b| b == b'\n').count() + 2;
-        if size > byte_budget || lines > line_budget {
-            hunks.push(placeholder_hunk(
-                "commit-summary",
-                "Remaining previews omitted at the aggregate size or line limit.",
-            ));
-            line_budget = 0;
-            continue;
-        }
-        line_budget -= lines;
-        byte_budget -= size;
-        hunks.extend(compute_unified_hunks(
-            &before,
-            &after,
-            3,
-            Some(&display_path),
-        ));
     }
 
-    if changes.len() > MAX_COMMIT_DIFF_FILES {
-        let omitted = changes.len() - MAX_COMMIT_DIFF_FILES;
+    if changed_files.len() > MAX_COMMIT_DIFF_FILES {
+        let omitted = changed_files.len() - MAX_COMMIT_DIFF_FILES;
         hunks.push(placeholder_hunk(
             "commit-summary",
             &format!("{omitted} additional changed file(s) omitted from inline preview."),
@@ -438,8 +422,52 @@ pub fn load_commit_detail(
     Ok(CommitDetail {
         commit_id: commit_id.to_owned(),
         changed_files: Arc::from(changed_files),
+        statuses: statuses.into(),
+        previews: previews.into(),
         diff: FileDiff::unified(Arc::from(hunks)),
     })
+}
+
+struct PreviewBudget {
+    lines: usize,
+    bytes: usize,
+}
+
+impl PreviewBudget {
+    fn preview(
+        &mut self,
+        repo: &gix::Repository,
+        old: Option<gix::ObjectId>,
+        new: Option<gix::ObjectId>,
+        path: &str,
+    ) -> Result<FileDiff, GitError> {
+        let read = |id| match id {
+            Some(id) => read_blob_capped(repo, id),
+            None => Ok(Some(Vec::new())),
+        };
+        let omitted = |reason: &str| {
+            Ok(FileDiff::Unavailable {
+                reason: reason.to_owned(),
+            })
+        };
+        let (Some(before), Some(after)) = (read(old)?, read(new)?) else {
+            return omitted("File omitted: exceeds 1 MiB inline diff limit.");
+        };
+        if is_binary_content(&before) || is_binary_content(&after) {
+            return omitted("Binary file changed (inline text diff unavailable).");
+        }
+        let size = before.len() + after.len();
+        let lines = before.iter().chain(&after).filter(|&&b| b == b'\n').count() + 2;
+        if size > self.bytes || lines > self.lines {
+            self.lines = 0;
+            return omitted("Remaining previews omitted at the aggregate size or line limit.");
+        }
+        self.lines -= lines;
+        self.bytes -= size;
+        Ok(FileDiff::unified(
+            compute_unified_hunks(&before, &after, 3, Some(path)).into(),
+        ))
+    }
 }
 
 fn extract_change_blobs(

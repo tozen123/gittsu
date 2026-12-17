@@ -2,9 +2,9 @@
 // Fixture and UI setup failures should identify the missing prerequisite.
 #![allow(clippy::expect_used)]
 
-use gittsu_core::{FileDiff, GitBackend};
+use gittsu_core::FileDiff;
 use gittsu_git::GixGitBackend;
-use gittsu_workspace::WorkspaceView;
+use gittsu_workspace::{WorkspaceServices, WorkspaceView};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 use std::{
     fs,
@@ -47,12 +47,32 @@ fn native_edits_update_the_list_and_selected_diff(cx: &mut TestAppContext) {
             .success()
     );
     let backend = Arc::new(GixGitBackend::new());
-    let summary = backend
-        .discover_repository(root)
-        .expect("discover checkout");
-    let (view, cx) =
-        cx.add_window_view(|window, cx| WorkspaceView::new(backend, vec![summary], window, cx));
+    // Exercise the same open path as the desktop. Only the OS folder choice is injected.
+    let selected = root.join("nested folder");
+    fs::create_dir(&selected).expect("nested folder");
+    let services = WorkspaceServices {
+        pick_folder: Some(Arc::new(move |_| Some(selected.clone()))),
+        ..WorkspaceServices::default()
+    };
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        WorkspaceView::with_services(backend, Vec::new(), services, window, cx)
+    });
     cx.run_until_parked();
+    let open = cx
+        .debug_bounds("welcome-open-repo")
+        .expect("Open Repository");
+    cx.simulate_click(open.center(), Modifiers::none());
+    cx.run_until_parked();
+    let expected = root.canonicalize().expect("worktree root");
+    cx.read(|cx| {
+        assert_eq!(
+            view.read(cx)
+                .active_repository()
+                .expect("opened repository")
+                .path,
+            expected
+        );
+    });
     cx.read(|cx| {
         assert!(
             view.read(cx)

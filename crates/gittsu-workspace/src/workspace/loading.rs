@@ -16,7 +16,7 @@ impl SplitProjection {
 }
 
 impl WorkspaceView {
-    fn set_cached_diff(&mut self, diff: &FileDiff, cx: &mut Context<Self>) {
+    pub(super) fn set_cached_diff(&mut self, diff: &FileDiff, cx: &mut Context<Self>) {
         if !matches!(diff, FileDiff::Unified { hunks, .. } if Arc::ptr_eq(hunks,self.cached_diff_rows.hunks()))
         {
             self.cached_diff_rows = flatten_diff_rows(diff);
@@ -284,7 +284,7 @@ impl WorkspaceView {
                 if let Some(detail) = &self.loaded_commit_detail
                     && detail.commit_id == commit.id
                 {
-                    let diff = detail.diff.clone();
+                    let diff = detail.file_preview(self.commit_file).clone();
                     self.diff_loading = false;
                     self.set_cached_diff(&diff, cx);
                     return;
@@ -355,6 +355,7 @@ impl WorkspaceView {
         let diff_gen = self.diff_generation;
         let repo_id = summary.id.clone();
         let target_commit_id = commit_id.clone();
+        self.commit_file = 0;
         let backend = Arc::clone(&self.backend);
 
         self.diff_loading = true;
@@ -377,7 +378,7 @@ impl WorkspaceView {
                 view.diff_loading = false;
                 match result {
                     Ok(detail) => {
-                        view.set_cached_diff(&detail.diff, cx);
+                        view.set_cached_diff(detail.file_preview(0), cx);
                         view.loaded_commit_detail = Some(detail);
                         view.diff_error = None;
                     }

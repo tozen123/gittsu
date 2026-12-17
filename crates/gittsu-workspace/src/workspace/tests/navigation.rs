@@ -396,3 +396,107 @@ fn status_bar_preserves_fetch_activity_per_repository(cx: &mut TestAppContext) {
     assert_eq!(bar.size.height, px(ControlMetrics::STATUS_BAR_HEIGHT));
     assert!(cx.debug_bounds("status-bar-diff-mode").is_none());
 }
+
+#[gpui::test]
+fn repository_picker_survives_refresh_but_yields_to_newer_navigation(cx: &mut TestAppContext) {
+    let backend = MockGitBackend::standard();
+    let first = backend.repositories()[0].id.clone();
+    let second = backend.repositories()[1].clone();
+    let path = second.path.clone();
+    let services = WorkspaceServices {
+        pick_folder: Some(Arc::new(move |_| Some(path.clone()))),
+        ..WorkspaceServices::default()
+    };
+    let (view, _, cx) = workspace_with_operations(cx, backend, services);
+    // Returning focus from a native picker can start a read before its result is delivered.
+    view.update(cx, |ws, cx| {
+        ws.open_repository_dialog(cx);
+        ws.refresh(cx);
+    });
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.active_repo_id(), Some(&second.id));
+        assert_eq!(ws.state().snapshot().expect("opened").summary.id, second.id);
+    });
+    view.update(cx, |ws, cx| {
+        ws.open_repository_dialog(cx);
+        ws.select_repository(first.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&first)));
+    // Returning to the origin must not make an older picker valid again.
+    view.update(cx, |ws, cx| {
+        ws.open_repository_dialog(cx);
+        ws.select_repository(second.id.clone(), cx);
+        ws.select_repository(first.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&first)));
+}
+
+#[gpui::test]
+fn open_repository_routes_stay_reachable_with_twenty_recents(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    for i in 3..20 {
+        backend.insert_snapshot(make_snapshot(
+            &format!("repo:{i}"),
+            &format!("repo-{i}"),
+            &[],
+        ));
+    }
+    let first = backend.repositories()[0].clone();
+    let second = backend.repositories()[1].clone();
+    let choices = Mutex::new(vec![
+        None,
+        Some(second.path.clone()),
+        Some(first.path.clone()),
+        Some(second.path.clone()),
+    ]);
+    let services = WorkspaceServices {
+        pick_folder: Some(Arc::new(move |_| {
+            choices
+                .lock()
+                .expect("choices")
+                .pop()
+                .expect("picker invocation")
+        })),
+        ..WorkspaceServices::default()
+    };
+    let (view, _, cx) = workspace_with_operations(cx, backend, services);
+    cx.simulate_resize(gpui::size(px(960.), px(480.)));
+    cx.run_until_parked();
+    click(cx, "toolbar-repo-selector");
+    let list = cx.debug_bounds("repo-menu-list").expect("recent list");
+    let open = cx
+        .debug_bounds("repo-menu-open-folder")
+        .expect("open button");
+    assert!(list.size.height > px(40.) && list.bottom() <= open.top());
+    assert!(open.bottom() <= px(480.));
+    click(cx, "repo-menu-open-folder");
+    cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&second.id)));
+    click(cx, "toolbar-app-menu");
+    click(cx, "app-menu-open-repo");
+    cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&first.id)));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-o"
+    } else {
+        "ctrl-o"
+    });
+    cx.run_until_parked();
+    cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&second.id)));
+    click(cx, "toolbar-repo-selector");
+    click(cx, "repo-menu-open-folder");
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert!(ws.open_menu.is_none());
+        assert_eq!(
+            ws.state()
+                .snapshot()
+                .expect("cancel preserves checkout")
+                .summary
+                .id,
+            second.id
+        );
+    });
+}

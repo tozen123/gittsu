@@ -19,7 +19,7 @@ The header follows the familiar desktop Git client layout: full-height, two-line
 
 | Section | Width | Caption (muted, `10px`) | Title (semibold, `12px`) | Behavior |
 | --- | --- | --- | --- | --- |
-| Repository selector | Current sidebar width (default `310px`); follows the sidebar when it is resized | `Current repository` | Repository name | Dropdown caret; opens the recent-repository popover anchored directly beneath it |
+| Repository selector | Current sidebar width (default `310px`); follows the sidebar when it is resized | `Current repository` | Repository name | Dropdown caret; opens the recent-repository popover anchored directly beneath it. Scroll the recents independently so Open Repository stays visible even at the 20-entry limit |
 | Branch selector | `TOOLBAR_SECTION_WIDTH` (`210px`) | `Current branch` | Branch / unborn / detached label | Dropdown caret; opens the branch menu (local and remote branches, `New Branch…`) |
 | Sync call to action | `TOOLBAR_SECTION_WIDTH` (`210px`) | Context description (for example `Check for remote changes`, `2 commits ahead`), or the live progress phase and percent while running | `Publish branch`, `Fetch origin`, `Pull origin`, or `Push origin` | Derived from `BranchInfo::sync_action()`; runs the operation. While any operation runs it shows progress and a cancel button appears |
 | Utilities (right) | content | - | - | Refresh progress text, `READ-ONLY` badge (only when Git is unavailable), cancel button (while running), refresh button, and the hamburger (`Menu`) button |
@@ -205,6 +205,12 @@ History follows the checked-out commit and its ancestors, including merged branc
 Each 24 px row places the subject beside its own graph, followed by the author when space permits and one reference badge with a count of additional labels. Keep lane centers 11 px apart in both themes. A hollow center marks a merge. Rails meet the node edge directly. Align adjoining segments to the same physical pixel boundary at every display scale.
 
 Compact mode limits the graph to 40% of the sidebar and clips between lanes. A colored lane number beside the graph identifies a node beyond the visible area. Keep this label outside the rails. **Full graph** exposes all lanes with horizontal scrolling. **Compact** restores the default layout. Keep the list usable below the toggle and any incomplete-history notice. Empty, unavailable and partial history have separate presentations.
+
+## Commit inspector
+
+Keep the subject, message, author, UTC date, commit ID and abbreviated parents above the file list. **Copy SHA** copies the full commit ID. The metadata area scrolls at 144 px so long messages leave the files and diff usable. Show at most four parent IDs and a count for any others.
+
+The summary strip shows the changed path count and line totals. Mark partial previews and first-parent comparisons. Allocate 28% of the detail area to a virtualized file list, bounded to 132–320 px. Each row shows the filename, directory and change icon. Highlight the selection. The adjoining diff header contains its path, additions, deletions and Unified/Split control. History has no staging or discard controls.
 
 ## Split diff
 

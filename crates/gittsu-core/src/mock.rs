@@ -143,6 +143,8 @@ impl GitBackend for MockGitBackend {
             .iter()
             .find(|commit| commit.id == commit_id)
             .map(|commit| CommitDetail {
+                statuses: Arc::from([]),
+                previews: Arc::from([]),
                 commit_id: commit.id.clone(),
                 changed_files: Arc::clone(&commit.changed_files),
                 diff: commit.diff.clone(),

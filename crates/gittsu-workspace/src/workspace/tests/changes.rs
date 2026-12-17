@@ -22,7 +22,7 @@ fn loads_pending_file_and_commit_diffs_on_demand_and_records_opened_repo(cx: &mu
             parents: Arc::from(Vec::new()),
             refs: Arc::from(Vec::new()),
             summary: "initial".to_owned(),
-            body: None,
+            body: Some("Long commit body\n".repeat(40)),
             author_name: "Dev".to_owned(),
             author_email: "dev@gittsu.dev".to_owned(),
             timestamp_display: "2026-12-16 12:00 UTC".to_owned(),
@@ -58,8 +58,7 @@ fn loads_pending_file_and_commit_diffs_on_demand_and_records_opened_repo(cx: &mu
     });
 
     // Open repository via injected folder picker service.
-    view.update(cx, WorkspaceView::open_repository_dialog);
-    cx.run_until_parked();
+    click(cx, "welcome-open-repo");
 
     assert_eq!(diff_calls.load(Ordering::SeqCst), 1);
     assert_eq!(
@@ -97,10 +96,13 @@ fn loads_pending_file_and_commit_diffs_on_demand_and_records_opened_repo(cx: &mu
             .read(cx)
             .active_commit_detail()
             .expect("commit detail should be loaded");
-        assert_eq!(detail.changed_files.len(), 1);
+        assert_eq!(detail.changed_files.len(), 2);
+        assert_eq!(view.read(cx).cached_diff_rows.hunks().len(), 1);
     });
+    check_second_commit_file(&view, cx);
     view.update(cx, WorkspaceView::refresh);
     cx.run_until_parked();
+    cx.read(|cx| assert_eq!(view.read(cx).commit_file, 1));
     assert_eq!(
         commit_calls.load(Ordering::SeqCst),
         1,
@@ -319,4 +321,36 @@ fn long_branch_fits_the_narrow_commit_button(cx: &mut TestAppContext) {
     assert!(label.size.width > px(60.0));
     assert!(label.right() < button.right());
     assert!(label.size.height < button.size.height);
+}
+
+fn check_second_commit_file(view: &gpui::Entity<WorkspaceView>, cx: &mut VisualTestContext) {
+    cx.simulate_resize(gpui::size(px(860.), px(500.)));
+    cx.update(|window, cx| {
+        let width = f32::from(window.viewport_size().width);
+        view.update(cx, |ws, cx| {
+            ws.sidebar_width = clamp_sidebar_width(width - 430., width);
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let viewport = cx.debug_bounds("commit-files").expect("file viewport");
+    let row = cx.debug_bounds("commit-file-1").expect("second file");
+    assert!(row.size.width > px(100.));
+    assert_eq!(row.size.height, px(ControlMetrics::FILE_ROW_HEIGHT));
+    assert!(viewport.contains(&row.center()));
+    assert!(
+        cx.debug_bounds("commit-file-path")
+            .expect("selected path")
+            .size
+            .width
+            > px(0.)
+    );
+    click(cx, "commit-file-1");
+    click(cx, "commit-diff-view-split");
+    assert!(cx.debug_bounds("split-diff-row-1").is_some());
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.commit_file, 1);
+        assert_eq!(ws.cached_diff_rows.hunks()[0].lines[0].content, "second");
+    });
 }

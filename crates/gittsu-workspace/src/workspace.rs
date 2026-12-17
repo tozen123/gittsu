@@ -1,6 +1,7 @@
 //! Main GPUI workspace entity, layout panes, keyboard navigation, and background Git orchestration.
 
 mod changes;
+mod commit_detail;
 mod git_actions;
 mod history;
 mod live;
@@ -97,6 +98,8 @@ pub struct WorkspaceView {
     theme: Theme,
     theme_preference: ThemePreference,
     system_appearance: ThemeMode,
+    // Folder choices outlive same-repository reads, including refresh on focus.
+    navigation_generation: u64,
     request_generation: u64,
     active_load_task: Option<Task<()>>,
     live: live::LiveRefresh,
@@ -105,6 +108,7 @@ pub struct WorkspaceView {
     loaded_file_diff: Option<(PathBuf, DiffSide, FileDiff)>,
     diff_side: DiffSide,
     loaded_commit_detail: Option<CommitDetail>,
+    commit_file: usize,
     diff_loading: bool,
     diff_error: Option<GitError>,
     open_menu: Option<OpenMenu>,
@@ -203,6 +207,7 @@ impl WorkspaceView {
             theme,
             theme_preference,
             system_appearance,
+            navigation_generation: 0,
             request_generation: 0,
             active_load_task: None,
             live: live::LiveRefresh::default(),
@@ -211,6 +216,7 @@ impl WorkspaceView {
             loaded_file_diff: None,
             diff_side: DiffSide::default(),
             loaded_commit_detail: None,
+            commit_file: 0,
             diff_loading: false,
             diff_error: None,
             open_menu: None,
@@ -413,11 +419,14 @@ impl WorkspaceView {
         if self.dialog.is_some() {
             return;
         }
-        let generation = self.request_generation;
-        self.open_menu = None;
         let Some(pick_folder) = self.services.pick_folder.clone() else {
             return;
         };
+        self.open_menu = None;
+        cx.notify();
+        self.navigation_generation = self.navigation_generation.wrapping_add(1);
+        let generation = self.navigation_generation;
+        let origin = self.active_repo_id.clone();
         let initial_dir = self
             .active_repository()
             .and_then(|repo| repo.path.parent().map(Path::to_path_buf));
@@ -430,7 +439,10 @@ impl WorkspaceView {
 
             if let Some(path) = picked {
                 let _ = this.update(cx, |view, cx| {
-                    if view.request_generation == generation && view.dialog.is_none() {
+                    if view.navigation_generation == generation
+                        && view.active_repo_id == origin
+                        && view.dialog.is_none()
+                    {
                         view.open_repository_path(path, cx);
                     }
                 });
@@ -441,6 +453,7 @@ impl WorkspaceView {
 
     /// Opens a local directory path, promoting or adding it to the repository list and loading it.
     pub fn open_repository_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.navigation_generation = self.navigation_generation.wrapping_add(1);
         self.open_menu = None;
         let name = path.file_name().map_or_else(
             || "repository".to_owned(),
@@ -476,6 +489,7 @@ impl WorkspaceView {
 
     /// Switches to another repository by [`RepositoryId`] and triggers a background load.
     pub fn select_repository(&mut self, id: RepositoryId, cx: &mut Context<Self>) {
+        self.navigation_generation = self.navigation_generation.wrapping_add(1);
         self.open_menu = None;
         let same_repo = self.active_repo_id.as_ref() == Some(&id);
         if same_repo && self.state.load_state().error().is_none() {

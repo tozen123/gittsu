@@ -44,6 +44,8 @@ The composition root constructs `Arc<dyn GitBackend>` for reads and an optional 
 
 ## Read lifecycle
 
+A folder picker captures the navigation generation and originating repository. Starting another picker, choosing a recent repository or opening a path supersedes it. Refreshes advance the snapshot generation independently. Returning focus from the native dialog can trigger a refresh before the picker callback arrives. Accept the folder if navigation is still current and no modal is open.
+
 1. On activation, save the previous repository's draft and notice, invalidate open overlays and branch results, then restore the new session. Invalidate a pending discard on every refresh.
 2. Increment the request generation before spawning work. Capture the identity and owned inputs. Use GPUI's background executor for blocking work. Release entity borrows before awaiting anything.
 3. Accept a completion only when its generation and repository still match. For details also verify the requested selection. Dropping an old task cannot guarantee an already running worker stopped.
@@ -72,7 +74,7 @@ A reviewed hunk uses a content digest and Git's index lock. Discard rechecks the
 
 ## Derived views
 
-- `workspace/sidebar.rs` owns the available space and tab switch. `changes.rs` owns file rows and the commit panel. `history.rs` owns the history viewport, graph presentation and badges. Both virtual lists need a definite viewport after headers and notices take their share.
+- `workspace/sidebar.rs` owns the available space and tab switch. `changes.rs` owns file rows and the commit panel. `history.rs` owns the history viewport, graph presentation and badges. `commit_detail.rs` owns the inspector and file selection. The Git adapter prepares per-file previews with shared immutable lines. Changing files reuses the detail, invalidates the old split projection and uses the selected hunks for both layouts. Both virtual lists need a definite viewport after headers and notices take their share.
 - `gittsu-git` orders visible commits and supplies partial-history reasons. The snapshot worker builds the pure core graph, reusing it only for the same repository and shared history allocation. Publish the snapshot and geometry together after checking identity and generation.
 - `diff_viewer/unified.rs` indexes hunk starts. `diff_viewer/split.rs` indexes contiguous context and edit ranges. The workspace starts split preparation on demand, outside render. Accept it only for the same repository, diff generation and shared hunk allocation. Reuse the result across mode toggles and invalidate it when the source changes.
 - `toolbar.rs` displays the snapshot sync action, measured count and in-flight progress. `status_bar.rs` owns repository activity, relative timestamps and expandable operation feedback. Session changes preserve results per repository. `main_pane.rs` owns both diff layout controls.

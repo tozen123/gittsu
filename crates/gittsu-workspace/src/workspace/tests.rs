@@ -118,6 +118,8 @@ impl GitBackend for SequencedBackend {
         commit_id: &str,
     ) -> Result<CommitDetail, GitError> {
         Ok(CommitDetail {
+            statuses: Arc::from([]),
+            previews: Arc::from([]),
             commit_id: commit_id.to_owned(),
             changed_files: Arc::from(Vec::new()),
             diff: FileDiff::Unavailable {
@@ -175,6 +177,8 @@ impl GitBackend for CountingBackend {
         commit_id: &str,
     ) -> Result<CommitDetail, GitError> {
         Ok(CommitDetail {
+            statuses: Arc::from([]),
+            previews: Arc::from([]),
             commit_id: commit_id.to_owned(),
             changed_files: Arc::from(Vec::new()),
             diff: FileDiff::Unavailable {
@@ -236,18 +240,24 @@ impl GitBackend for LazyDiffBackend {
         commit_id: &str,
     ) -> Result<CommitDetail, GitError> {
         self.commit_calls.fetch_add(1, Ordering::SeqCst);
+        let hunk = |text: &str| DiffHunk {
+            header: "@@ -0,0 +1 @@".into(),
+            lines: Arc::from([DiffLine {
+                kind: DiffLineKind::Added,
+                old_line: None,
+                new_line: Some(1),
+                content: text.to_owned(),
+            }]),
+        };
         Ok(CommitDetail {
+            statuses: Arc::from([FileStatus::Added, FileStatus::Modified]),
+            previews: Arc::from([
+                FileDiff::unified(Arc::from([hunk("first")])),
+                FileDiff::unified(Arc::from([hunk("second")])),
+            ]),
             commit_id: commit_id.to_owned(),
-            changed_files: Arc::from(vec![PathBuf::from("src/lib.rs")]),
-            diff: FileDiff::unified(Arc::from(vec![DiffHunk {
-                header: "@@ -1,1 +1,1 @@ src/lib.rs".to_owned(),
-                lines: Arc::from(vec![DiffLine {
-                    kind: DiffLineKind::Added,
-                    old_line: None,
-                    new_line: Some(1),
-                    content: "commit line".to_owned(),
-                }]),
-            }])),
+            changed_files: Arc::from([PathBuf::from("src/lib.rs"), PathBuf::from("tests/lib.rs")]),
+            diff: FileDiff::unified(Arc::from([hunk("first"), hunk("second")])),
         })
     }
 }

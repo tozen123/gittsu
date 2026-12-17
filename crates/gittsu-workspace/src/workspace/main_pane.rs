@@ -331,7 +331,7 @@ impl WorkspaceView {
     }
 
     /// Segmented control switching between Unified and Split diff layouts.
-    fn render_diff_view_toggle(
+    pub(super) fn render_diff_view_toggle(
         &self,
         id: &'static str,
         cx: &mut Context<Self>,
@@ -359,96 +359,6 @@ impl WorkspaceView {
             ],
             self.theme,
         )
-    }
-
-    fn render_commit_detail_pane(
-        &self,
-        commit: &CommitSummary,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = self.theme;
-        let colors = theme.colors;
-        let typography = theme.typography;
-
-        let loaded_detail = self.active_commit_detail();
-        let file_count =
-            loaded_detail.map_or_else(|| commit.changed_files.len(), |d| d.changed_files.len());
-        let resolved_diff = loaded_detail.map_or(&commit.diff, |d| &d.diff);
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(colors.surface)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(Spacing::XS))
-                    .px(px(Spacing::LG))
-                    .py(px(Spacing::MD))
-                    .bg(colors.surface_elevated)
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(Spacing::MD))
-                            .child(
-                                div()
-                                    .text_size(px(typography.section_heading))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(colors.text_primary)
-                                    .child(commit.summary.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(Spacing::SM))
-                                    .child(self.render_diff_view_toggle("commit-diff-view", cx))
-                                    .child(Icon::GitCommit.element(14.0, colors.accent_text))
-                                    .child(StatusBadge::new(
-                                        commit.short_id.clone(),
-                                        StatusTone::Accent,
-                                        theme,
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(Spacing::MD))
-                            .text_size(px(typography.secondary))
-                            .text_color(colors.text_secondary)
-                            .child(format!("{} <{}>", commit.author_name, commit.author_email))
-                            .child("·")
-                            .child(commit.timestamp_display.clone())
-                            .child("·")
-                            .child(format!(
-                                "{file_count} file(s) · First parent · Up to 50 previews"
-                            )),
-                    )
-                    .when_some(commit.body.clone(), |this, body| {
-                        this.child(
-                            div()
-                                .pt(px(Spacing::XS))
-                                .text_size(px(typography.secondary))
-                                .text_color(colors.text_secondary)
-                                .child(body),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(self.render_diff_body(resolved_diff, cx)),
-            )
     }
 
     /// Virtualized unified diff rows, with per-hunk stage / unstage buttons on the Changes tab.
@@ -550,7 +460,11 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    fn render_diff_body(&self, diff: &FileDiff, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_diff_body(
+        &self,
+        diff: &FileDiff,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = self.theme;
 
         if self.diff_loading {

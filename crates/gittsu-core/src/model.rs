@@ -589,8 +589,28 @@ pub struct CommitDetail {
     pub commit_id: String,
     /// Paths touched by this commit relative to its first parent (or empty tree for root commits).
     pub changed_files: Arc<[PathBuf]>,
+    /// Change kinds in the same order as the changed paths.
+    pub statuses: Arc<[FileStatus]>,
+    /// One diff per previewed path. The unpreviewed tail is omitted.
+    pub previews: Arc<[FileDiff]>,
     /// Combined unified diff preview for the commit.
     pub diff: FileDiff,
+}
+
+impl CommitDetail {
+    /// Select one file without accidentally displaying an adjacent file or the aggregate.
+    #[must_use]
+    pub fn file_preview(&self, index: usize) -> &FileDiff {
+        static OMITTED: std::sync::LazyLock<FileDiff> = std::sync::LazyLock::new(|| {
+            FileDiff::Unavailable {
+            reason: "This file falls outside the commit preview limits (50 files, 8 MiB or 200,000 lines).".into(),
+        }
+        });
+        if self.changed_files.len() <= 1 && self.previews.is_empty() {
+            return &self.diff;
+        }
+        self.previews.get(index).unwrap_or(&OMITTED)
+    }
 }
 
 /// Classification of a Git ref label attached to a commit in the History graph.

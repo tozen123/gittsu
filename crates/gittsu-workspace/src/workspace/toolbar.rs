@@ -262,10 +262,10 @@ impl WorkspaceView {
         let theme = self.theme;
         let colors = theme.colors;
         let typography = theme.typography;
-        let active_id = self.active_repo_id.as_ref();
 
         div()
             .id("repo-selector-popover")
+            .max_h(gpui::relative(0.72))
             // Keep the backdrop from dismissing the menu before a row receives its click.
             .occlude()
             .absolute()
@@ -289,6 +289,35 @@ impl WorkspaceView {
                     .text_color(colors.text_muted)
                     .child("Recent Repositories"),
             )
+            .child(self.recent_repository_list(cx))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .mt(px(Spacing::XS))
+                    .pt(px(Spacing::XS))
+                    .border_t_1()
+                    .border_color(colors.border_subtle)
+                    .child(
+                        Button::new("repo-menu-open-folder", "Open Repository… (Ctrl+O)", theme)
+                            .variant(ButtonVariant::Primary)
+                            .full_width()
+                            .disabled(self.services.pick_folder.is_none())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_repository_dialog(cx);
+                            })),
+                    ),
+            )
+    }
+
+    fn recent_repository_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_id = self.active_repo_id.as_ref();
+        let colors = self.theme.colors;
+        let typography = self.theme.typography;
+        div()
+            .id("repo-menu-list")
+            .debug_selector(|| "repo-menu-list".to_owned())
+            .min_h_0()
+            .overflow_y_scroll()
             .children(self.repositories.iter().enumerate().map(|(idx, repo)| {
                 let is_active = active_id == Some(&repo.id);
                 let repo_id = repo.id.clone();
@@ -341,22 +370,6 @@ impl WorkspaceView {
                             ),
                     )
             }))
-            .child(
-                div()
-                    .mt(px(Spacing::XS))
-                    .pt(px(Spacing::XS))
-                    .border_t_1()
-                    .border_color(colors.border_subtle)
-                    .child(
-                        Button::new("repo-menu-open-folder", "Open Repository… (Ctrl+O)", theme)
-                            .variant(ButtonVariant::Primary)
-                            .full_width()
-                            .disabled(self.services.pick_folder.is_none())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.open_repository_dialog(cx);
-                            })),
-                    ),
-            )
     }
 
     /// One radio row in the hamburger menu's appearance section.
