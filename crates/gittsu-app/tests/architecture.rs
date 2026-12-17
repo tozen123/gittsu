@@ -222,3 +222,37 @@ fn presentation_modules_delegate_loading_and_projection() {
         }
     }
 }
+
+#[test]
+fn presentation_keeps_root_typography_and_finite_motion() {
+    let root = workspace_root();
+    let window = root.join("crates/gittsu-workspace/src/workspace.rs");
+    for dir in ["crates/gittsu-ui/src", "crates/gittsu-workspace/src"] {
+        for path in rust_sources(&root.join(dir)) {
+            let source = fs::read_to_string(&path).expect("read presentation source");
+            let code = source.split_whitespace().collect::<String>();
+            assert_eq!(
+                code.matches(".font_family(").count(),
+                usize::from(path == window),
+                "font family must be inherited in {}",
+                path.display()
+            );
+            for banned in [
+                ".shadow_lg(",
+                ".shadow_xl(",
+                ".repeat_synced(",
+                ".text_xs(",
+                ".text_sm(",
+            ] {
+                assert!(!code.contains(banned), "{banned} in {}", path.display());
+            }
+            for size in code.split(".text_size(px(").skip(1) {
+                assert!(
+                    !size.starts_with(|ch: char| ch.is_ascii_digit()),
+                    "literal text size in {}",
+                    path.display()
+                );
+            }
+        }
+    }
+}

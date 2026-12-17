@@ -1,4 +1,6 @@
 use super::*;
+use gittsu_ui::motion;
+use gpui::AnimationExt;
 
 impl WorkspaceView {
     /// Renders the header: *Current repository* | *Current branch* | sync call to action,
@@ -79,39 +81,105 @@ impl WorkspaceView {
         }
     }
 
-    fn running_sync_section(&self) -> Option<ToolbarSection> {
+    fn running_sync_section(
+        &self,
+        operation: &RunningOperation,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let theme = self.theme;
-        let operation = self
-            .operation
+        let colors = theme.colors;
+        let progress = operation.progress.as_ref();
+        let cancelling = operation
+            .cancel
             .as_ref()
-            .filter(|operation| operation.kind != OperationKind::Clone)?;
-        let icon = match operation.kind {
-            OperationKind::Pull => Icon::ArrowDown,
-            OperationKind::Push => Icon::ArrowUp,
-            _ => Icon::RefreshCw,
+            .is_some_and(gittsu_core::CancellationToken::is_cancelled);
+        let caption: SharedString = if cancelling {
+            "Waiting for Git".into()
+        } else if operation.kind.is_remote() {
+            overlays::progress_caption(progress)
+        } else {
+            "Updating repository".into()
         };
-        Some(
-            ToolbarSection::new(
-                "toolbar-sync-action",
-                icon,
-                if operation.kind.is_remote() {
-                    overlays::progress_caption(operation.progress.as_ref())
-                } else {
-                    "Git operation in progress".into()
-                },
-                operation.label.clone(),
-                theme,
+        div()
+            .id("toolbar-sync-action")
+            .debug_selector(|| "toolbar-sync-action".to_owned())
+            .relative()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .w(px(ControlMetrics::TOOLBAR_SECTION_WIDTH))
+            .h_full()
+            .px(px(Spacing::SM))
+            .gap(px(Spacing::SM))
+            .bg(colors.surface_elevated)
+            .border_r_1()
+            .border_color(colors.border)
+            .child(Icon::LoaderCircle.element(Spacing::LG, colors.accent_text))
+            .child(
+                div()
+                    .id("sync-progress")
+                    .debug_selector(|| "sync-progress".to_owned())
+                    .role(Role::ProgressIndicator)
+                    .aria_label(format!("{}, {caption}", operation.label))
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(Spacing::XS))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(theme.typography.caption))
+                            .text_color(colors.text_secondary)
+                            .child(caption),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(theme.typography.body))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(colors.text_primary)
+                            .child(operation.label.clone()),
+                    ),
             )
-            .width(ControlMetrics::TOOLBAR_SECTION_WIDTH)
-            .active(true)
-            .focus_handle(self.sync_focus_handle.clone()),
-        )
+            .when_some(overlays::progress_fraction(progress), |el, fraction| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .debug_selector(|| "sync-progress-track".to_owned())
+                        .child(gittsu_ui::ProgressBar::new(Some(fraction), theme)),
+                )
+            })
+            .when(operation.cancel.is_some(), |el| {
+                el.child(
+                    IconButton::new(
+                        "toolbar-cancel-operation",
+                        Icon::X,
+                        "Cancel the running operation",
+                        theme,
+                    )
+                    .focus_handle(self.sync_focus_handle.clone())
+                    .disabled(cancelling)
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_operation(cx))),
+                )
+            })
+            .with_animation("sync-start", motion::reveal(motion::SNAPPY), |el, t| {
+                el.opacity(0.92 + 0.08 * t)
+            })
+            .into_any_element()
     }
 
-    fn render_sync_section(&self, cx: &mut Context<Self>) -> ToolbarSection {
+    fn render_sync_section(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = self.theme;
-        if let Some(section) = self.running_sync_section() {
-            return section;
+        if let Some(operation) = self
+            .operation
+            .as_ref()
+            .filter(|op| op.kind != OperationKind::Clone)
+        {
+            return self.running_sync_section(operation, cx);
         }
         let mut count = None;
         let (icon, title, caption, blocker): (Icon, SharedString, SharedString, Option<&str>) =
@@ -194,12 +262,11 @@ impl WorkspaceView {
             Some(reason) => section.disabled_reason(reason),
             None => section,
         }
+        .into_any_element()
     }
 
     fn render_toolbar_utilities(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let colors = theme.colors;
-        let typography = theme.typography;
         let is_loading = self.state.load_state().is_loading();
 
         div()
@@ -208,42 +275,22 @@ impl WorkspaceView {
             .items_center()
             .gap(px(Spacing::SM))
             .px(px(Spacing::MD))
-            .when(is_loading, |this| {
-                this.child(
-                    div()
-                        .text_size(px(typography.caption))
-                        .text_color(colors.accent_text)
-                        .child("Refreshing…"),
-                )
-            })
             .when(
                 self.active_repository().is_some() && !self.git_operations_available(),
-                |this| this.child(StatusBadge::new("READ-ONLY", StatusTone::Muted, theme)),
-            )
-            .when(
-                self.operation
-                    .as_ref()
-                    .is_some_and(|op| op.cancel.is_some()),
-                |this| {
-                    this.child(
-                        IconButton::new(
-                            "toolbar-cancel-operation",
-                            Icon::X,
-                            "Cancel the running operation",
-                            theme,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_operation(cx))),
-                    )
-                },
+                |this| this.child(StatusBadge::new("Read-only", StatusTone::Muted, theme)),
             )
             .child(
                 IconButton::new(
                     "toolbar-refresh",
-                    Icon::RefreshCw,
+                    if is_loading {
+                        Icon::LoaderCircle
+                    } else {
+                        Icon::RefreshCw
+                    },
                     "Refresh repository (Ctrl+R)",
                     theme,
                 )
-                .disabled(self.active_repo_id.is_none())
+                .disabled(is_loading || self.active_repo_id.is_none())
                 .focus_handle(self.refresh_focus_handle.clone())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.refresh(cx);
@@ -279,7 +326,7 @@ impl WorkspaceView {
             .border_color(colors.border)
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(Spacing::XS))
             .child(
                 div()
                     .px(px(Spacing::SM))
@@ -307,6 +354,9 @@ impl WorkspaceView {
                             })),
                     ),
             )
+            .with_animation("recent-entry", motion::reveal(motion::SNAPPY), |el, t| {
+                el.opacity(0.94 + 0.06 * t)
+            })
     }
 
     fn recent_repository_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -323,23 +373,18 @@ impl WorkspaceView {
                 let repo_id = repo.id.clone();
                 let path_display = gittsu_core::model::format_display_path(&repo.path);
 
-                div()
+                let row = div()
                     .id(("repo-menu-item", idx))
+                    .aria_label(format!("{}, {path_display}", repo.name))
                     .debug_selector(move || format!("repo-menu-item-{idx}"))
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap(px(Spacing::SM))
                     .px(px(Spacing::SM))
-                    .py(px(6.0))
+                    .py(px(Spacing::XS))
                     .rounded(px(ControlMetrics::RADIUS_SM))
-                    .bg(if is_active {
-                        colors.surface_selected
-                    } else {
-                        colors.surface_elevated
-                    })
                     .cursor_pointer()
-                    .hover(move |style| style.bg(colors.surface_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_repository(repo_id.clone(), cx);
                     }))
@@ -368,7 +413,13 @@ impl WorkspaceView {
                                     .whitespace_nowrap()
                                     .child(path_display),
                             ),
-                    )
+                    );
+                let base = if is_active {
+                    colors.surface_selected
+                } else {
+                    colors.surface_elevated
+                };
+                motion::HoverRow::new(row, base, colors.surface_hover)
             }))
     }
 
@@ -378,7 +429,7 @@ impl WorkspaceView {
         preference: ThemePreference,
         icon: Icon,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> motion::HoverRow {
         let colors = self.theme.colors;
         let typography = self.theme.typography;
         let current = self.theme_preference;
@@ -389,7 +440,7 @@ impl WorkspaceView {
             ThemePreference::Light => "app-menu-theme-light",
             ThemePreference::Dark => "app-menu-theme-dark",
         };
-        div()
+        let row = div()
             .id(id)
             .debug_selector(move || id.to_owned())
             .role(Role::MenuItemRadio)
@@ -402,7 +453,6 @@ impl WorkspaceView {
             .rounded(px(ControlMetrics::RADIUS_SM))
             .when(selected, |this| this.bg(colors.surface_selected))
             .cursor_pointer()
-            .hover(move |style| style.bg(colors.surface_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_menu = None;
                 this.set_theme_preference(preference, cx);
@@ -417,7 +467,13 @@ impl WorkspaceView {
             )
             .when(selected, |this| {
                 this.child(Icon::Check.element(14.0, colors.accent_text))
-            })
+            });
+        let base = if selected {
+            colors.surface_selected
+        } else {
+            colors.surface_elevated
+        };
+        motion::HoverRow::new(row, base, colors.surface_hover)
     }
 
     /// Hamburger menu: appearance (light / dark) now, room for application settings later.
@@ -430,7 +486,7 @@ impl WorkspaceView {
             div()
                 .px(px(Spacing::SM))
                 .pt(px(Spacing::XS))
-                .pb(px(2.0))
+                .pb(px(Spacing::XS))
                 .text_size(px(typography.caption))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(colors.text_muted)
@@ -439,6 +495,8 @@ impl WorkspaceView {
 
         div()
             .id("app-menu-popover")
+            .max_h(gpui::relative(0.8))
+            .overflow_y_scroll()
             .absolute()
             .top(px(ControlMetrics::TOOLBAR_HEIGHT))
             .right(px(Spacing::SM))
@@ -450,7 +508,7 @@ impl WorkspaceView {
             .border_color(colors.border)
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(Spacing::XS))
             .occlude()
             .child(heading("Appearance"))
             .child(self.render_appearance_item(ThemePreference::System, Icon::Monitor, cx))
@@ -489,7 +547,10 @@ impl WorkspaceView {
                     .variant(ButtonVariant::Subtle)
                     .full_width()
                     .disabled(true)
-                    .disabled_reason("Application settings are coming in a later milestone"),
+                    .disabled_reason("Settings are unavailable in this version"),
             )
+            .with_animation("app-entry", motion::reveal(motion::SNAPPY), |el, t| {
+                el.opacity(0.94 + 0.06 * t)
+            })
     }
 }

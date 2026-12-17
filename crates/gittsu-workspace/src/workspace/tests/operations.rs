@@ -187,8 +187,16 @@ fn branch_menu_switches_branches_and_creates_new_ones(cx: &mut TestAppContext) {
     );
     let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
 
+    cx.simulate_resize(gpui::size(px(900.), px(460.)));
+    view.update(cx, |ws, cx| {
+        ws.sidebar_width = ControlMetrics::SIDEBAR_MAX_WIDTH;
+        cx.notify();
+    });
+    cx.run_until_parked();
     click(cx, "toolbar-branch-selector");
     cx.read(|cx| assert!(view.read(cx).is_menu_open(OpenMenu::Branch)));
+    let menu = cx.debug_bounds("branch-menu-popover").expect("branch menu");
+    assert!(menu.right() <= px(900.) && menu.bottom() <= px(460.));
     // The current branch is inert.
     click(cx, "branch-item-0");
     assert_eq!(ops.calls(), Vec::new());
@@ -389,4 +397,59 @@ fn conflicts_disable_commit_even_with_a_valid_draft(cx: &mut TestAppContext) {
         assert!(!ws.commit(cx));
     });
     assert_eq!(ops.calls(), vec![]);
+}
+
+#[gpui::test]
+fn sync_progress_is_bounded_cancellable_and_clears_on_completion(cx: &mut TestAppContext) {
+    let (view, ops, cx) =
+        workspace_with_operations(cx, MockGitBackend::standard(), WorkspaceServices::default());
+    let idle = cx.debug_bounds("toolbar-sync-action").expect("idle sync");
+    for kind in [
+        OperationKind::Fetch,
+        OperationKind::Pull,
+        OperationKind::Push,
+    ] {
+        let token = gittsu_core::CancellationToken::new();
+        view.update(cx, |ws, cx| {
+            ws.operation = Some(RunningOperation {
+                kind,
+                label: "Transferring a long remote name".into(),
+                cancel: Some(token.clone()),
+                progress: None,
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sync-progress").is_some());
+        assert!(cx.debug_bounds("sync-progress-track").is_none());
+        assert!(cx.debug_bounds("toolbar-sync-action-count").is_none());
+        view.update(cx, |ws, cx| {
+            cx.set_reduce_motion(kind == OperationKind::Pull);
+            ws.operation.as_mut().expect("running").progress =
+                Some(gittsu_core::OperationProgress {
+                    phase: "Receiving objects".into(),
+                    percent: Some(42),
+                });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let track = cx
+            .debug_bounds("sync-progress-track")
+            .expect("measured progress");
+        assert!(track.size.width > px(0.) && idle.contains(&track.center()));
+        let cancel = cx.debug_bounds("toolbar-cancel-operation").expect("cancel");
+        assert!(idle.contains(&cancel.center()));
+        click(cx, "toolbar-cancel-operation");
+        assert!(token.is_cancelled());
+        assert!(cx.debug_bounds("sync-progress-track").is_none());
+        cx.read(|cx| assert_eq!(view.read(cx).status_bar_message(), "Cancelling…"));
+        view.update(cx, |ws, cx| {
+            ws.operation = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sync-progress").is_none());
+        assert!(cx.debug_bounds("toolbar-sync-action-count").is_some());
+    }
+    assert_eq!(ops.calls(), Vec::<MockOperationCall>::new());
 }

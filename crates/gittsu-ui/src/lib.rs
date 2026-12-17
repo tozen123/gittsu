@@ -5,6 +5,7 @@
 
 pub mod components;
 pub mod icons;
+pub mod motion;
 pub mod text_input;
 pub mod theme;
 

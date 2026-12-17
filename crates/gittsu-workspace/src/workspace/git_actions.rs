@@ -453,7 +453,9 @@ impl WorkspaceView {
     pub fn cancel_operation(&mut self, cx: &mut Context<Self>) {
         if let Some(cancel) = self.operation.as_ref().and_then(|op| op.cancel.as_ref()) {
             cancel.cancel();
+            self.progress_task = None;
             if let Some(operation) = &mut self.operation {
+                operation.progress = None;
                 operation.label = "Cancelling…".into();
             }
             cx.notify();

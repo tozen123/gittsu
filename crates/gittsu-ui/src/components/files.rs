@@ -23,8 +23,7 @@ impl StatusTone {
             Self::Success => theme.colors.success,
             Self::Warning => theme.colors.warning,
             Self::Danger => theme.colors.danger,
-            Self::Accent => theme.colors.accent,
-            Self::Muted => theme.colors.badge_muted_background,
+            Self::Accent | Self::Muted => theme.colors.badge_muted_background,
         }
     }
 }
@@ -57,7 +56,7 @@ impl RenderOnce for StatusBadge {
             .flex()
             .items_center()
             .justify_center()
-            .px(px(6.0))
+            .px(px(Spacing::XS))
             .h(px(19.0))
             .rounded(px(ControlMetrics::RADIUS_SM))
             .bg(background)
@@ -151,7 +150,7 @@ fn file_status_icon(icon: Icon, tone: StatusTone, theme: &Theme) -> gpui::Div {
 }
 
 impl RenderOnce for FileRow {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = self.theme.colors;
         let typography = self.theme.typography;
         let bg = if self.selected {
@@ -160,10 +159,14 @@ impl RenderOnce for FileRow {
             colors.surface
         };
 
+        let control_key = self.id.to_string();
         let mut row = div()
             .id(self.id)
             .role(Role::ListItem)
-            .aria_label(self.file_name.clone())
+            .aria_label(self.parent_dir.as_ref().map_or_else(
+                || self.file_name.clone(),
+                |dir| format!("{dir}/{}", self.file_name).into(),
+            ))
             .flex()
             .items_center()
             .justify_between()
@@ -175,12 +178,8 @@ impl RenderOnce for FileRow {
             .border_b_1()
             .border_color(colors.border_subtle)
             .cursor_pointer()
-            .hover(move |style| {
-                if self.selected {
-                    style.bg(colors.surface_selected)
-                } else {
-                    style.bg(colors.surface_hover)
-                }
+            .when(!self.selected, |row| {
+                motion::hover(row, window, cx, &control_key, bg, colors.surface_hover)
             });
 
         if let Some(handler) = self.on_click {
@@ -206,6 +205,9 @@ impl RenderOnce for FileRow {
                             })
                             .text_color(colors.text_primary)
                             .whitespace_nowrap()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
                             .child(self.file_name),
                     )
                     .when_some(self.parent_dir, |this, dir| {

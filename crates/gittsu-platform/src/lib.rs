@@ -408,6 +408,15 @@ pub fn normalize_display_path(path: &Path) -> PathBuf {
     }
 }
 
+/// Read the Windows accessibility setting. Prefer static controls if the API fails.
+#[cfg(windows)]
+#[must_use]
+pub fn reduced_motion() -> bool {
+    windows::UI::ViewManagement::UISettings::new()
+        .and_then(|settings| settings.AnimationsEnabled())
+        .map_or(true, |enabled| !enabled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

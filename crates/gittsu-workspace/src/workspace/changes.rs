@@ -172,14 +172,10 @@ impl WorkspaceView {
             .variant(ButtonVariant::Primary)
             .leading_icon(Icon::GitCommit)
             .full_width()
-            .disabled(blocker.is_some())
+            .blocked_by(blocker)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.commit(cx);
             }));
-        let button = match blocker {
-            Some(reason) => button.disabled_reason(reason),
-            None => button,
-        };
 
         div()
             .flex()
@@ -199,7 +195,10 @@ impl WorkspaceView {
                     .text_size(px(typography.caption))
                     .text_color(colors.text_muted)
                     .child(match blocker {
-                        Some(reason) if !committing => SharedString::from(reason),
+                        Some(_) if committing => {
+                            SharedString::from("Waiting for Git to finish the commit.")
+                        }
+                        Some(reason) => SharedString::from(reason),
                         _ => SharedString::from("Ctrl+Enter commits the staged changes."),
                     }),
             )

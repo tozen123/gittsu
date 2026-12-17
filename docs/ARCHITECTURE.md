@@ -42,6 +42,12 @@ The composition root constructs `Arc<dyn GitBackend>` for reads and an optional 
 | `gittsu-git` | Read policy, history cache, exact review identities, command policy, subprocess lifetime and diagnostics | One backend or command. Keep command construction separate from pipe handling |
 | `gittsu-platform` | Native paths, dialogs and serialized replacement of settings and recents | Per-user files, shared by application windows |
 
+## Motion ownership
+
+The active loading ring uses GPUI timed SVG rotation. Its lifetime follows the rendered busy state. No application animation loop or additional Git polling is required. On cancellation, stop progress delivery while retaining the operation until the worker returns.
+
+On Windows, `gittsu-platform` reads the system animation preference using `UISettings`. The application applies it to GPUI on startup and window activation. A failed query falls back to static controls. The UI crate owns transition timing and view-local interpolation. Only an unfinished transition requests another frame. Workspace state, repository reads and Git operations never wait for animation completion.
+
 ## Read lifecycle
 
 A folder picker captures the navigation generation and originating repository. Starting another picker, choosing a recent repository or opening a path supersedes it. Refreshes advance the snapshot generation independently. Returning focus from the native dialog can trigger a refresh before the picker callback arrives. Accept the folder if navigation is still current and no modal is open.

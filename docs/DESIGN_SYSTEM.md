@@ -22,7 +22,7 @@ The header follows the familiar desktop Git client layout: full-height, two-line
 | Repository selector | Current sidebar width (default `310px`); follows the sidebar when it is resized | `Current repository` | Repository name | Dropdown caret; opens the recent-repository popover anchored directly beneath it. Scroll the recents independently so Open Repository stays visible even at the 20-entry limit |
 | Branch selector | `TOOLBAR_SECTION_WIDTH` (`210px`) | `Current branch` | Branch / unborn / detached label | Dropdown caret; opens the branch menu (local and remote branches, `New Branch…`) |
 | Sync call to action | `TOOLBAR_SECTION_WIDTH` (`210px`) | Context description (for example `Check for remote changes`, `2 commits ahead`), or the live progress phase and percent while running | `Publish branch`, `Fetch origin`, `Pull origin`, or `Push origin` | Derived from `BranchInfo::sync_action()`; runs the operation. While any operation runs it shows progress and a cancel button appears |
-| Utilities (right) | content | - | - | Refresh progress text, `READ-ONLY` badge (only when Git is unavailable), cancel button (while running), refresh button, and the hamburger (`Menu`) button |
+| Utilities (right) | content | - | - | `Read-only` badge (only when Git is unavailable), refresh button with busy state, and the hamburger (`Menu`) button |
 
 All sections use the shared `ToolbarSection` component. The open section is highlighted with the `surface` tone and a `2px` accent bar along its bottom edge. Sync actions follow the usual flow: **publish** when nothing tracks the branch, **pull** when behind (pull wins when the branch has diverged), **push** when only ahead, otherwise **fetch**. Show a compact count pill for measured outgoing or incoming commits. The action icon gives the direction. Omit the pill for zero, unknown or capped counts. Keep file staging independent from commit divergence.
 
@@ -45,7 +45,7 @@ A live update uses the existing refresh state. Keep the previous list visible wh
 
 - **Changes list:** each row has a `Checkbox` (checked = fully staged, indeterminate = partially staged); the list header has a tri-state "all files" checkbox and a `Discard all…` action. Clicking the checkbox never changes the selected file.
 - **Diff header actions:** `Stage file` / `Unstage file`, `Discard…` (danger), and an `Unstaged | Staged` segmented toggle when the file has both sides. Each hunk header carries a compact `Stage hunk` / `Unstage hunk` button for modified files.
-- **Commit panel:** single-line summary (required) and three-row description `TextInput`s plus a primary `Commit to <branch>` button (`Ctrl+Enter`). Keep the icon and one semibold line centered. Ellipsize the branch within the available width and retain the full accessible name. A disabled primary action keeps a subdued accent fill. The button explains why it is disabled, including conflicts, empty drafts and refreshes. Each repository has its own in-memory draft.
+- **Commit panel:** single-line summary (required) and three-row description `TextInput`s plus a primary `Commit to <branch>` button (`Ctrl+Enter`). Keep the icon and one semibold line centered. Ellipsize the branch within the available width and retain the full accessible name. A disabled primary action uses a neutral elevated surface with a legible reason. The button explains why it is disabled, including conflicts, empty drafts and refreshes. Each repository has its own in-memory draft.
 - **Bottom status bar:** reserve 24 px for branch, tracking, working-tree counts and operation activity. Show progress, completed actions with elapsed time, cancellation and errors here. Details opens a scrollable panel above the bar. Dismiss clears the message. Keep the area beneath the toolbar free of notification banners.
 - **Dialogs:** `Dialog` is a centered panel over an `overlay` scrim. Used for discard confirmation (lists the files, danger confirm button), new branch (validated name), and clone (URL, destination folder with a picker, progress, cancel). `Escape` or clicking the scrim dismisses, except while a clone runs. Keep Tab and Shift+Tab inside the dialog and restore focus on dismissal. Block unrelated workspace shortcuts. Show the complete scrollable discard list and enable confirmation only after review succeeds.
 - Checkboxes expose checked, mixed and unchecked states. Disabled checkboxes skip keyboard activation. Use Space on a focused checkbox to toggle it.
@@ -65,7 +65,8 @@ All interface icons are SVG files embedded in the executable and served to GPUI 
 | `Monitor` | `monitor` | Current repository section |
 | `GitBranch` | `git-branch` | Current branch section |
 | `ChevronDown` | `chevron-down` | Dropdown caret |
-| `RefreshCw` | `refresh-cw` | Refresh button, Fetch action, loading state |
+| `RefreshCw` | `refresh-cw` | Idle Refresh and Fetch actions |
+| `LoaderCircle` | [Lucide loader-circle](https://github.com/lucide-icons/lucide/blob/main/icons/loader-circle.svg) | Active work only, static under reduced motion |
 | `Upload` | `upload` | Publish repository / branch |
 | `ArrowDown` | `arrow-down` | Pull |
 | `ArrowUp` | `arrow-up` | Push |
@@ -110,13 +111,13 @@ Switching modes keeps the resolved font family (`Theme::with_font_family`).
 | `background` | `#141413` | `#F5F4ED` | Base application canvas behind panes |
 | `surface` | `#1C1B18` | `#FBFAF9` | Primary sidebar and content panels |
 | `surface_elevated` | `#262522` | `#EFECE4` | Toolbar, dropdown menus, section headers, and input frames |
-| `surface_hover` | `#2E2D29` | `#E8E4DA` | Subtle interactive hover feedback on rows and controls |
+| `surface_hover` | `#2E2D29` | 40% `#E8E4DA` over `surface_elevated` | Subtle interactive hover feedback on rows and controls |
 | `surface_selected` | `#1E2C31` | `#DCEEF4` | Calm accent-tinted active row and tab selection |
 | `border` | `#36342F` | `#DDD8CC` | Primary structural `1px` pane dividers and control outlines |
 | `border_subtle` | `#282723` | `#E9E5DC` | Low-contrast hairlines separating list rows and headers |
 | `text_primary` | `#F0EFEA` | `#1E1D1A` | Primary labels, filenames, and diff code |
 | `text_secondary` | `#B0AEA5` | `#5C5A54` | Parent paths, commit metadata, and secondary labels |
-| `text_muted` | `#87867F` | `#85827A` | Line numbers, placeholders, and disabled labels |
+| `text_muted` | `#B0AEA5` | `#5C5A54` | Line numbers, placeholders, and disabled labels |
 | `accent` | `#3BB4DB` | `#3BB4DB` | gittsu sky-blue accent fill (primary buttons, active indicators) |
 | `accent_hover` | `#5BC3E4` | `#2FA6CD` | Hover state of `accent` |
 | `accent_pressed` | `#2A9DC3` | `#2693B8` | Pressed state of `accent` |
@@ -131,7 +132,7 @@ Switching modes keeps the resolved font family (`Theme::with_font_family`).
 | `diff_removed_background` | `#2B1E1D` | `#F7E9E7` | Subtle brick-tinted background for removed diff lines |
 | `diff_removed_foreground` | `#E69187` | `#9E342A` | Foreground text and `-` sigil for removed diff lines |
 | `diff_hunk_background` | `#23211E` | `#ECE8DF` | Warm neutral banner for unified diff hunk headers (`@@ ... @@`) |
-| `diff_line_number` | `#7A7972` | `#8F8C84` | Dual-gutter old/new line numbers |
+| `diff_line_number` | `#B0AEA5` | `#5C5A54` | Dual-gutter old/new line numbers |
 | `selection` | `#3BB4DB` at 35% | `#3BB4DB` at 28% | Selected text inside `TextInput` |
 | `overlay` | `#000000` at 60% | `#1E1D1A` at 35% | Scrim behind dialogs |
 
@@ -161,6 +162,21 @@ Hierarchy comes from size and weight alone:
 - **Secondary Text / Button Text / Diff Line Numbers:** `11px`
 - **Code:** `12px`
 - **Caption / Badge / Toolbar Caption:** `10px`
+
+## Motion and visual discipline
+
+Use the shared [motion helpers](../crates/gittsu-ui/src/motion.rs). Keep click targets, visible information and keyboard focus available from the first frame.
+
+| Interaction | Duration | Behavior |
+| --- | ---: | --- |
+| File, hunk and commit selection, pane swaps, live updates | 0 ms | Apply data immediately and preserve focus |
+| Menus, dialog entry, segmented indicator, hover and focus feedback | 110 ms | Cubic ease-out with a solid focus outline |
+| Details, status feedback and progress changes | 160 ms | Ease out from the displayed value and avoid replaying on unrelated renders |
+| Reduced motion | 0 ms | Keep progress, selection and focus visible |
+
+The loading ring makes one linear turn every 960 ms at up to 30 frames per second, only while work is active. Use GPUI’s timed SVG transformation without a workspace timer. Keep the sync section width fixed and place Cancel inside it. Show the current phase with its percentage first. Show the 160 ms progress fill only when Git provides a fraction. Cancellation drops stale progress immediately and keeps the operation visible until Git returns.
+
+Use tonal surfaces and 1 px hairlines. Avoid glows, gradient borders, translucent panels, decorative icon containers, nested cards and idle animation. Keep semantic Git colors for Git states. Use the readable diff foreground tokens for addition and deletion text. Keep body and accent text at 4.5:1 or better on interactive surfaces and graph rails at 3:1 or better. Ellipsized labels retain their full accessible names.
 
 ## Reusable Components (`gittsu-ui`)
 

@@ -359,7 +359,7 @@ impl Theme {
                 border_subtle: rgb(0x0028_2723).into(),
                 text_primary: rgb(0x00F0_EFEA).into(),
                 text_secondary: rgb(0x00B0_AEA5).into(),
-                text_muted: rgb(0x0087_867F).into(),
+                text_muted: rgb(0x00B0_AEA5).into(),
                 accent: rgb(0x003B_B4DB).into(),
                 accent_hover: rgb(0x005B_C3E4).into(),
                 accent_pressed: rgb(0x002A_9DC3).into(),
@@ -376,7 +376,7 @@ impl Theme {
                 diff_removed_background: rgb(0x002B_1E1D).into(),
                 diff_removed_foreground: rgb(0x00E6_9187).into(),
                 diff_hunk_background: rgb(0x0023_211E).into(),
-                diff_line_number: rgb(0x007A_7972).into(),
+                diff_line_number: rgb(0x00B0_AEA5).into(),
                 selection: rgba(0x3BB4_DB59).into(),
                 overlay: rgba(0x0000_0099).into(),
                 graph_lanes: [
@@ -403,13 +403,14 @@ impl Theme {
                 background: rgb(0x00F5_F4ED).into(),
                 surface: rgb(0x00FB_FAF9).into(),
                 surface_elevated: rgb(0x00EF_ECE4).into(),
-                surface_hover: rgb(0x00E8_E4DA).into(),
+                surface_hover: Hsla::from(rgb(0x00EF_ECE4))
+                    .blend(Hsla::from(rgb(0x00E8_E4DA)).opacity(0.4)),
                 surface_selected: rgb(0x00DC_EEF4).into(),
                 border: rgb(0x00DD_D8CC).into(),
                 border_subtle: rgb(0x00E9_E5DC).into(),
                 text_primary: rgb(0x001E_1D1A).into(),
                 text_secondary: rgb(0x005C_5A54).into(),
-                text_muted: rgb(0x0085_827A).into(),
+                text_muted: rgb(0x005C_5A54).into(),
                 accent: rgb(0x003B_B4DB).into(),
                 accent_hover: rgb(0x002F_A6CD).into(),
                 accent_pressed: rgb(0x0026_93B8).into(),
@@ -426,7 +427,7 @@ impl Theme {
                 diff_removed_background: rgb(0x00F7_E9E7).into(),
                 diff_removed_foreground: rgb(0x009E_342A).into(),
                 diff_hunk_background: rgb(0x00EC_E8DF).into(),
-                diff_line_number: rgb(0x008F_8C84).into(),
+                diff_line_number: rgb(0x005C_5A54).into(),
                 selection: rgba(0x3BB4_DB47).into(),
                 overlay: rgba(0x1E1D_1A59).into(),
                 graph_lanes: [
@@ -468,6 +469,41 @@ mod tests {
     fn contrast_ratio(a: Hsla, b: Hsla) -> f32 {
         let (la, lb) = (relative_luminance(a), relative_luminance(b));
         (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn text_contrast_survives_interaction_and_diff_surfaces() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let c = theme.colors;
+            for surface in [
+                c.background,
+                c.surface,
+                c.surface_elevated,
+                c.surface_hover,
+                c.surface_selected,
+            ] {
+                for ink in [
+                    c.text_primary,
+                    c.text_secondary,
+                    c.text_muted,
+                    c.accent_text,
+                    c.diff_added_foreground,
+                    c.diff_removed_foreground,
+                ] {
+                    assert!(
+                        contrast_ratio(ink, surface) >= 4.5,
+                        "{ink:?} on {surface:?}"
+                    );
+                }
+            }
+            for surface in [
+                c.diff_added_background,
+                c.diff_removed_background,
+                c.diff_hunk_background,
+            ] {
+                assert!(contrast_ratio(c.diff_line_number, surface) >= 4.5);
+            }
+        }
     }
 
     #[test]

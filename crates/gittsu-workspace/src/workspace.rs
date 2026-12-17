@@ -598,7 +598,7 @@ impl WorkspaceView {
 }
 
 impl Render for WorkspaceView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = self.theme.colors;
 
         let root = div().id("workspace-root");
@@ -686,7 +686,7 @@ impl Render for WorkspaceView {
                 this.child(Self::render_menu_backdrop(cx))
                     .child(match menu {
                         OpenMenu::Repository => self.render_repo_dropdown(cx).into_any_element(),
-                        OpenMenu::Branch => self.render_branch_menu(cx).into_any_element(),
+                        OpenMenu::Branch => self.render_branch_menu(window, cx).into_any_element(),
                         OpenMenu::App => self.render_app_menu(cx).into_any_element(),
                     })
             })

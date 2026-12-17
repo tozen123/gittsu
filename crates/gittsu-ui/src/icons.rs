@@ -51,7 +51,9 @@ icon_set![
     GitBranch => "git-branch",
     /// Dropdown caret.
     ChevronDown => "chevron-down",
-    /// Refresh and fetch.
+    /// In-flight work only. GPUI freezes the ring under reduced motion.
+    LoaderCircle => "loader-circle",
+    /// Idle refresh and fetch actions.
     RefreshCw => "refresh-cw",
     /// Publish a repository or branch.
     Upload => "upload",
@@ -108,6 +110,15 @@ impl Icon {
             .flex_shrink_0()
             .size(px(size))
             .text_color(color)
+            .when(self == Self::LoaderCircle, |icon| {
+                icon.with_timed_transformation(
+                    gpui::TimedTransformation::rotation(
+                        std::time::Duration::from_millis(960),
+                        gpui::Transformation::default(),
+                    )
+                    .with_max_fps(30.0),
+                )
+            })
     }
 }
 

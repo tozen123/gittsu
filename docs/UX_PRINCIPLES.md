@@ -2,6 +2,10 @@
 
 Keep the repository, branch, selected side and intended action visible together. A new repository with staged files and an empty commit summary must still allow repository switching.
 
+## Immediate feedback
+
+Apply the selected file, tab or diff mode immediately. A moving indicator must never defer an action, obscure text, steal focus or restart when the watcher updates a file. Preserve drafts, focus restoration and the current selection across background refreshes. Respect reduced motion and keep percentages and progress labels readable without movement. Reserve the rotating ring for active work. Keep Cancel adjacent to the running action, disable repeat cancellation and wait for Git to confirm the outcome. Never invent a percentage for an unknown phase.
+
 ## Predictable actions
 
 - Show real repository data. Distinguish a failed read, an empty history, unknown tracking and a clean checkout. Keep browsing available during refresh and explain why writes are waiting.

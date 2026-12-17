@@ -137,7 +137,7 @@ impl WorkspaceView {
                         .items_center()
                         .flex_shrink_0()
                         .px(px(Spacing::XS))
-                        .py(px(2.0))
+                        .py(px(Spacing::XS))
                         .text_size(px(theme.typography.caption))
                         .text_color(theme.colors.text_muted)
                         .child(
@@ -259,7 +259,7 @@ fn build_graph_cell(
                 div()
                     .debug_selector(move || format!("commit-lane-label-{index}"))
                     .flex_shrink_0()
-                    .px(px(3.))
+                    .px(px(Spacing::XS))
                     .text_size(px(theme.typography.caption))
                     .text_color(
                         theme.colors.graph_lanes[row.color_index % theme.colors.graph_lanes.len()],
@@ -277,11 +277,11 @@ fn render_commit_row(
     is_selected: bool,
     theme: &Theme,
     cx: &mut Context<WorkspaceView>,
-) -> gpui::Stateful<gpui::Div> {
+) -> gittsu_ui::motion::HoverRow {
     let colors = theme.colors;
     let commit_id = commit.id.clone();
     let text_width = space.width - graph_row.map_or(0.0, |row| graph_width(row, space));
-    div()
+    let row = div()
         .id(("commit-row", index))
         .debug_selector(move || format!("commit-row-{index}"))
         .role(Role::ListItem)
@@ -293,19 +293,7 @@ fn render_commit_row(
         .items_center()
         .w_full()
         .h(px(ControlMetrics::COMMIT_ROW_HEIGHT))
-        .bg(if is_selected {
-            colors.surface_selected
-        } else {
-            colors.surface
-        })
         .cursor_pointer()
-        .hover(move |style| {
-            style.bg(if is_selected {
-                colors.surface_selected
-            } else {
-                colors.surface_hover
-            })
-        })
         .on_click(cx.listener(move |view, _, _, cx| view.select_commit(&commit_id, cx)))
         .children(graph_row.map(|row| build_graph_cell(index, row, space, is_selected, theme)))
         .child(render_commit_line(
@@ -314,7 +302,13 @@ fn render_commit_row(
             is_selected,
             text_width,
             theme,
-        ))
+        ));
+    let (base, over) = if is_selected {
+        (colors.surface_selected, colors.surface_selected)
+    } else {
+        (colors.surface, colors.surface_hover)
+    };
+    gittsu_ui::motion::HoverRow::new(row, base, over)
 }
 
 fn render_commit_line(
@@ -369,8 +363,8 @@ fn render_commit_line(
         .when_some(label, |line, label| {
             let color = match label.kind {
                 CommitRefKind::Head => colors.accent_text,
-                CommitRefKind::LocalBranch => colors.success,
-                CommitRefKind::Tag => colors.warning,
+                CommitRefKind::LocalBranch => colors.diff_added_foreground,
+                CommitRefKind::Tag => colors.text_primary,
                 CommitRefKind::RemoteBranch => colors.text_secondary,
             };
             let extra = commit.refs.len() - 1;
@@ -382,8 +376,8 @@ fn render_commit_line(
                     .max_w(px((width * 0.36).min(160.)))
                     .rounded_full()
                     .px(px(Spacing::XS))
-                    .gap(px(2.))
-                    .bg(color.opacity(0.14))
+                    .gap(px(Spacing::XS))
+                    .bg(colors.surface_elevated)
                     .text_color(color)
                     .text_size(px(theme.typography.caption))
                     .child(

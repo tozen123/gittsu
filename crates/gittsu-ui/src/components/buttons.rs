@@ -33,14 +33,7 @@ pub struct Button {
 impl Button {
     fn palette(&self) -> (gpui::Hsla, gpui::Hsla, gpui::Hsla, gpui::Hsla) {
         let colors = self.theme.colors;
-        if self.disabled && self.variant == ButtonVariant::Primary {
-            (
-                colors.accent.opacity(0.16),
-                colors.accent.opacity(0.16),
-                colors.accent.opacity(0.28),
-                colors.accent_text,
-            )
-        } else if self.disabled {
+        if self.disabled {
             (
                 colors.surface_elevated,
                 colors.surface_elevated,
@@ -68,10 +61,10 @@ impl Button {
                     colors.text_secondary,
                 ),
                 ButtonVariant::Danger => (
-                    colors.danger,
-                    colors.danger.opacity(0.85),
-                    colors.danger,
-                    colors.badge_foreground,
+                    colors.surface_elevated,
+                    colors.surface_hover,
+                    colors.border,
+                    colors.diff_removed_foreground,
                 ),
             }
         }
@@ -123,6 +116,15 @@ impl Button {
         self
     }
 
+    /// Disable an action and expose its blocking condition together.
+    #[must_use]
+    pub fn blocked_by(self, reason: Option<&'static str>) -> Self {
+        match reason {
+            Some(reason) => self.disabled(true).disabled_reason(reason),
+            None => self,
+        }
+    }
+
     /// Sets an optional leading [`Icon`], tinted like the label.
     #[must_use]
     pub const fn leading_icon(mut self, icon: Icon) -> Self {
@@ -156,7 +158,7 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = self.theme.colors;
         let (bg, hover_bg, border, text_color) = self.palette();
         let aria_label: SharedString = match (&self.disabled_reason, self.disabled) {
@@ -166,6 +168,15 @@ impl RenderOnce for Button {
 
         let debug_id = self.id.to_string();
         let label_id = format!("{debug_id}-label");
+        let control_key = debug_id.clone();
+        let ring = motion::ring(
+            window,
+            cx,
+            &control_key,
+            self.focus_handle.as_ref(),
+            border,
+            colors.focus_ring,
+        );
         let mut el = div()
             .id(self.id)
             .debug_selector(move || debug_id.clone())
@@ -190,11 +201,7 @@ impl RenderOnce for Button {
             .bg(bg)
             .border_1()
             .border_color(border)
-            .text_size(px(if self.compact {
-                self.theme.typography.caption
-            } else {
-                self.theme.typography.button
-            }))
+            .text_size(px(self.theme.typography.button))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(text_color)
             .when(self.full_width, |this| {
@@ -204,11 +211,11 @@ impl RenderOnce for Button {
                 this.font_weight(gpui::FontWeight::SEMIBOLD)
             })
             .when(!self.disabled, |this| {
-                this.cursor_pointer()
-                    .hover(move |style| style.bg(hover_bg))
-                    .focus_visible(move |style| style.border_color(colors.focus_ring))
+                motion::hover(this, window, cx, &control_key, bg, hover_bg)
+                    .cursor_pointer()
+                    .focus_visible(move |style| style.border_color(ring))
             })
-            .when(self.disabled, |this| this.cursor_default().opacity(0.65));
+            .when(self.disabled, gpui::Styled::cursor_default);
 
         if let Some(handle) = self.focus_handle {
             el = el.track_focus(&handle);
@@ -291,9 +298,18 @@ impl IconButton {
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = self.theme.colors;
         let debug_id = self.id.to_string();
+        let control_key = debug_id.clone();
+        let ring = motion::ring(
+            window,
+            cx,
+            &control_key,
+            self.focus_handle.as_ref(),
+            colors.border,
+            colors.focus_ring,
+        );
         let mut el = div()
             .id(self.id)
             .debug_selector(move || debug_id.clone())
@@ -309,11 +325,18 @@ impl RenderOnce for IconButton {
             .border_1()
             .border_color(colors.border)
             .when(!self.disabled, |this| {
-                this.cursor_pointer()
-                    .hover(move |style| style.bg(colors.surface_hover))
-                    .focus_visible(move |style| style.border_color(colors.focus_ring))
+                motion::hover(
+                    this,
+                    window,
+                    cx,
+                    &control_key,
+                    colors.surface_elevated,
+                    colors.surface_hover,
+                )
+                .cursor_pointer()
+                .focus_visible(move |style| style.border_color(ring))
             })
-            .when(self.disabled, |this| this.opacity(0.55));
+            .when(self.disabled, gpui::Styled::cursor_default);
 
         if let Some(handle) = self.focus_handle {
             el = el.track_focus(&handle);

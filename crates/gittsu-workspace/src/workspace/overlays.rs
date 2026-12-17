@@ -1,7 +1,9 @@
 //! Rendering of the branch dropdown and modal dialogs.
 
 use gittsu_core::{BranchSummary, OperationProgress};
+use gittsu_ui::motion;
 use gittsu_ui::{Button, ButtonVariant, ControlMetrics, Dialog, Icon, ProgressBar, Spacing};
+use gpui::AnimationExt;
 use gpui::{AnyElement, Context, IntoElement, Role, SharedString, div, prelude::*, px};
 
 use super::WorkspaceView;
@@ -11,9 +13,13 @@ use super::git_actions::{BranchListState, DialogState, OperationKind};
 const BRANCH_MENU_WIDTH: f32 = 320.0;
 /// Tallest the branch dropdown grows before scrolling.
 const BRANCH_MENU_MAX_HEIGHT: f32 = 420.0;
-/// Progress caption such as `Receiving objects 45%`.
+/// Put the percentage first so a long phase cannot truncate it.
 pub(super) fn progress_caption(progress: Option<&OperationProgress>) -> SharedString {
-    progress.map_or_else(|| "Starting…".into(), |p| p.to_string().into())
+    match progress {
+        Some(p) if let Some(percent) = p.percent => format!("{percent}%  {}", p.phase).into(),
+        Some(p) if !p.phase.is_empty() => p.phase.clone().into(),
+        _ => "Starting…".into(),
+    }
 }
 
 /// Fraction for a [`ProgressBar`] from Git's progress percentage.
@@ -24,7 +30,11 @@ pub(super) fn progress_fraction(progress: Option<&OperationProgress>) -> Option<
 }
 
 impl WorkspaceView {
-    pub(super) fn render_branch_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_branch_menu(
+        &self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = self.theme;
         let colors = theme.colors;
         let typography = theme.typography;
@@ -39,7 +49,7 @@ impl WorkspaceView {
             BranchListState::Failed(error) => div()
                 .p(px(Spacing::SM))
                 .text_size(px(typography.secondary))
-                .text_color(colors.danger)
+                .text_color(colors.diff_removed_foreground)
                 .child(error.user_message())
                 .into_any_element(),
             BranchListState::Loaded(branches) => {
@@ -70,11 +80,16 @@ impl WorkspaceView {
         let blocker = self.mutation_blocker();
         div()
             .id("branch-menu-popover")
+            .debug_selector(|| "branch-menu-popover".to_owned())
             .absolute()
             .top(px(ControlMetrics::TOOLBAR_HEIGHT))
-            .left(px(self.sidebar_width))
+            .left(px(self.sidebar_width).min(
+                (window.viewport_size().width - px(BRANCH_MENU_WIDTH + Spacing::SM)).max(px(0.)),
+            ))
             .w(px(BRANCH_MENU_WIDTH))
-            .max_h(px(BRANCH_MENU_MAX_HEIGHT))
+            .max_h(px(BRANCH_MENU_MAX_HEIGHT).min(
+                window.viewport_size().height - px(ControlMetrics::TOOLBAR_HEIGHT + Spacing::SM),
+            ))
             .overflow_y_scroll()
             .p(px(Spacing::XS))
             .rounded(px(ControlMetrics::RADIUS_MD))
@@ -89,12 +104,15 @@ impl WorkspaceView {
                     .leading_icon(Icon::Plus)
                     .variant(ButtonVariant::Primary)
                     .full_width()
-                    .disabled(blocker.is_some())
+                    .blocked_by(blocker)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_new_branch_dialog(window, cx);
                     })),
             )
             .child(body)
+            .with_animation("branch-entry", motion::reveal(motion::SNAPPY), |el, t| {
+                el.opacity(0.94 + 0.06 * t)
+            })
     }
 
     fn render_branch_item(
@@ -102,7 +120,7 @@ impl WorkspaceView {
         index: usize,
         branch: &BranchSummary,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    ) -> motion::HoverRow {
         let colors = self.theme.colors;
         let typography = self.theme.typography;
         let selected = branch.clone();
@@ -111,7 +129,7 @@ impl WorkspaceView {
         let id = format!("branch-item-{index}");
         let debug_id = id.clone();
 
-        div()
+        let row = div()
             .id(SharedString::from(id))
             .debug_selector(move || debug_id.clone())
             .role(Role::MenuItem)
@@ -125,7 +143,6 @@ impl WorkspaceView {
             .when(is_current, |this| this.bg(colors.surface_selected))
             .when(enabled, |this| {
                 this.cursor_pointer()
-                    .hover(move |style| style.bg(colors.surface_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.switch_branch(selected.clone(), cx);
                     }))
@@ -150,7 +167,13 @@ impl WorkspaceView {
             )
             .when(is_current, |this| {
                 this.child(Icon::Check.element(14.0, colors.accent_text))
-            })
+            });
+        let base = if is_current {
+            colors.surface_selected
+        } else {
+            colors.surface_elevated
+        };
+        motion::HoverRow::new(row, base, if enabled { colors.surface_hover } else { base })
     }
 
     pub(super) fn render_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -199,7 +222,7 @@ impl WorkspaceView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.0))
+                    .gap(px(Spacing::XS))
                     .p(px(Spacing::SM))
                     .rounded(px(ControlMetrics::RADIUS_SM))
                     .bg(colors.background)
@@ -233,7 +256,7 @@ impl WorkspaceView {
                     },
                     theme,
                 )
-                .disabled(!ready)
+                .blocked_by((!ready).then_some("Waiting for the discard review"))
                 .focus_handle(self.confirm_focus.clone())
                 .variant(ButtonVariant::Danger)
                 .leading_icon(Icon::Trash2)
@@ -257,7 +280,7 @@ impl WorkspaceView {
                 .id("dialog-error")
                 .debug_selector(|| "dialog-error".to_owned())
                 .text_size(px(self.theme.typography.secondary))
-                .text_color(self.theme.colors.danger)
+                .text_color(self.theme.colors.diff_removed_foreground)
                 .child(error)
         })
     }
@@ -302,10 +325,43 @@ impl WorkspaceView {
                     .focus_handle(self.confirm_focus.clone())
                     .variant(ButtonVariant::Primary)
                     .leading_icon(Icon::GitBranch)
-                    .disabled(self.inputs.branch_name.read(cx).text().trim().is_empty())
+                    .blocked_by(
+                        self.inputs
+                            .branch_name
+                            .read(cx)
+                            .text()
+                            .trim()
+                            .is_empty()
+                            .then_some("Enter a branch name"),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.create_branch_from_dialog(cx);
                     })),
+            )
+    }
+
+    fn clone_progress(&self, progress: Option<&OperationProgress>, cancelling: bool) -> gpui::Div {
+        let theme = self.theme;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(Spacing::XS))
+            .when_some(progress_fraction(progress), |el, fraction| {
+                el.child(ProgressBar::new(Some(fraction), theme))
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(Spacing::SM))
+                    .text_size(px(theme.typography.secondary))
+                    .text_color(theme.colors.text_secondary)
+                    .child(Icon::LoaderCircle.element(Spacing::LG, theme.colors.accent_text))
+                    .child(if cancelling {
+                        SharedString::from("Cancelling…")
+                    } else {
+                        progress_caption(progress)
+                    }),
             )
     }
 
@@ -316,6 +372,11 @@ impl WorkspaceView {
     ) -> impl IntoElement {
         let theme = self.theme;
         let cloning = self.running_operation_kind() == Some(OperationKind::Clone);
+        let cancelling = self
+            .operation
+            .as_ref()
+            .and_then(|op| op.cancel.as_ref())
+            .is_some_and(gittsu_core::CancellationToken::is_cancelled);
         let progress = self.operation.as_ref().and_then(|op| op.progress.as_ref());
 
         let mut dialog = Dialog::new("clone-dialog", "Clone a repository", theme)
@@ -360,19 +421,7 @@ impl WorkspaceView {
                     ),
             );
         if cloning {
-            dialog = dialog.body(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(Spacing::XS))
-                    .child(ProgressBar::new(progress_fraction(progress), theme))
-                    .child(
-                        div()
-                            .text_size(px(theme.typography.caption))
-                            .text_color(theme.colors.text_secondary)
-                            .child(progress_caption(progress)),
-                    ),
-            );
+            dialog = dialog.body(self.clone_progress(progress, cancelling));
         } else {
             dialog = dialog.on_dismiss(cx.listener(|this, _, _, cx| {
                 this.close_dialog(cx);
@@ -383,6 +432,7 @@ impl WorkspaceView {
         if cloning {
             dialog.action(
                 Button::new("clone-cancel-operation", "Cancel Clone", theme)
+                    .disabled(cancelling)
                     .focus_handle(self.cancel_focus.clone())
                     .leading_icon(Icon::X)
                     .on_click(cx.listener(|this, _, _, cx| this.cancel_operation(cx))),
@@ -401,10 +451,15 @@ impl WorkspaceView {
                         .focus_handle(self.confirm_focus.clone())
                         .variant(ButtonVariant::Primary)
                         .leading_icon(Icon::Download)
-                        .disabled(
-                            self.mutation_blocker().is_some()
-                                || self.inputs.clone_url.read(cx).text().trim().is_empty(),
-                        )
+                        .blocked_by(self.mutation_blocker().or_else(|| {
+                            self.inputs
+                                .clone_url
+                                .read(cx)
+                                .text()
+                                .trim()
+                                .is_empty()
+                                .then_some("Enter a repository URL")
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.start_clone(cx);
                         })),

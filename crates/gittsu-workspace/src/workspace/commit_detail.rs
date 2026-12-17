@@ -16,12 +16,12 @@ fn line_counts(diff: &FileDiff, theme: &Theme) -> Div {
         } => row
             .child(
                 div()
-                    .text_color(theme.colors.success)
+                    .text_color(theme.colors.diff_added_foreground)
                     .child(format!("+{additions}")),
             )
             .child(
                 div()
-                    .text_color(theme.colors.danger)
+                    .text_color(theme.colors.diff_removed_foreground)
                     .child(format!("-{deletions}")),
             ),
         _ => row,
@@ -201,6 +201,8 @@ impl WorkspaceView {
             .border_color(colors.border_subtle)
             .child(
                 div()
+                    .id("commit-file-path")
+                    .aria_label(path.clone())
                     .debug_selector(|| "commit-file-path".to_owned())
                     .min_w_0()
                     .flex_1()

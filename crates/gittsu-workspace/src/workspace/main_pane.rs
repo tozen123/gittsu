@@ -156,7 +156,7 @@ impl WorkspaceView {
 
         let path_heading = match &change.previous_path {
             Some(prev) => format!(
-                "{} → {}",
+                "{} to {}",
                 gittsu_core::model::format_display_path(prev),
                 change.display_path()
             ),
@@ -194,7 +194,7 @@ impl WorkspaceView {
                             .flex()
                             .flex_col()
                             .min_w_0()
-                            .gap(px(2.0))
+                            .gap(px(Spacing::XS))
                             .child(
                                 div()
                                     .text_size(px(typography.section_heading))
@@ -203,6 +203,8 @@ impl WorkspaceView {
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .whitespace_nowrap()
+                                    .id("change-path")
+                                    .aria_label(path_heading.clone())
                                     .child(path_heading),
                             )
                             .child(

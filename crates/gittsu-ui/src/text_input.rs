@@ -19,7 +19,7 @@ use gpui::{
     prelude::*, px, relative, size,
 };
 
-use crate::theme::{ControlMetrics, Theme};
+use crate::theme::{ControlMetrics, Spacing, Theme};
 
 actions!(
     text_input,
@@ -65,9 +65,9 @@ actions!(
 pub const CONTEXT: &str = "TextInput";
 
 /// Horizontal padding inside the field frame.
-const FIELD_PADDING_X: f32 = 8.0;
+const FIELD_PADDING_X: f32 = Spacing::SM;
 /// Vertical padding inside the field frame.
-const FIELD_PADDING_Y: f32 = 5.0;
+const FIELD_PADDING_Y: f32 = Spacing::XS;
 /// Width of the caret.
 const CURSOR_WIDTH: f32 = 2.0;
 /// Extra highlight drawn past a line end when the selection includes its line break.
@@ -741,14 +741,18 @@ impl Render for TextInput {
             .py(px(FIELD_PADDING_Y))
             .rounded(px(ControlMetrics::RADIUS_SM))
             .border_1()
-            .border_color(if focused {
-                colors.focus_ring
-            } else {
-                colors.border
-            })
+            .border_color(
+                colors
+                    .border
+                    .blend(colors.focus_ring.opacity(crate::motion::value(
+                        window,
+                        cx,
+                        "input-ring",
+                        f32::from(focused),
+                        crate::motion::SNAPPY,
+                    ))),
+            )
             .bg(colors.background)
-            .opacity(if self.disabled { 0.6 } else { 1.0 })
-            .font_family(self.theme.typography.font_family)
             .text_size(px(self.theme.typography.body))
             .line_height(px(line_height))
             .text_color(colors.text_primary)

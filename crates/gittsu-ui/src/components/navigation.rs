@@ -61,28 +61,42 @@ impl SegmentedControl {
 }
 
 impl RenderOnce for SegmentedControl {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = self.theme.colors;
         let typography = self.theme.typography;
 
+        let count = f32::from(u16::try_from(self.items.len()).unwrap_or(u16::MAX).max(1));
+        let active = self.items.iter().position(|item| item.active);
+        let position = motion::value(
+            window,
+            cx,
+            format!("{}-indicator", self.id),
+            f32::from(u16::try_from(active.unwrap_or_default()).unwrap_or_default()),
+            motion::SNAPPY,
+        );
         div()
             .id(self.id)
             .role(Role::TabList)
             .flex()
             .w_full()
-            .p(px(2.0))
-            .gap(px(2.0))
+            .relative()
+            .overflow_hidden()
+            .when(active.is_some(), |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left(relative(position / count))
+                        .w(relative(1.0 / count))
+                        .h_full()
+                        .bg(colors.surface_selected),
+                )
+            })
             .rounded(px(ControlMetrics::RADIUS_MD))
             .bg(colors.background)
             .border_1()
             .border_color(colors.border)
             .children(self.items.into_iter().map(|item| {
                 let on_select = item.on_select;
-                let bg = if item.active {
-                    colors.surface_selected
-                } else {
-                    colors.background
-                };
                 let text = if item.active {
                     colors.text_primary
                 } else {
@@ -100,6 +114,7 @@ impl RenderOnce for SegmentedControl {
                 };
 
                 let segment_debug_id = item.id.to_string();
+                let key = segment_debug_id.clone();
                 div()
                     .id(item.id)
                     .debug_selector(move || segment_debug_id.clone())
@@ -110,10 +125,10 @@ impl RenderOnce for SegmentedControl {
                     .items_center()
                     .justify_center()
                     .gap(px(Spacing::XS))
-                    .h(px(26.0))
+                    .h(px(ControlMetrics::CONTROL_HEIGHT))
                     .px(px(Spacing::SM))
                     .rounded(px(ControlMetrics::RADIUS_SM))
-                    .bg(bg)
+                    .min_w_0()
                     .text_size(px(typography.button))
                     .font_weight(if item.active {
                         gpui::FontWeight::SEMIBOLD
@@ -122,21 +137,23 @@ impl RenderOnce for SegmentedControl {
                     })
                     .text_color(text)
                     .cursor_pointer()
-                    .hover(move |style| {
-                        if item.active {
-                            style.bg(colors.surface_selected)
-                        } else {
-                            style.bg(colors.surface_hover)
-                        }
+                    .when(!item.active, |el| {
+                        motion::hover(
+                            el,
+                            window,
+                            cx,
+                            &key,
+                            colors.background.opacity(0.),
+                            colors.surface_hover,
+                        )
                     })
                     .on_click(move |event, window, cx| on_select(event, window, cx))
                     .child(item.label)
                     .when_some(item.badge, |this, badge| {
                         this.child(
                             div()
-                                .px(px(6.0))
-                                .py(px(1.0))
-                                .rounded(px(10.0))
+                                .px(px(Spacing::XS))
+                                .rounded_full()
                                 .bg(badge_bg)
                                 .text_color(badge_text)
                                 .text_size(px(typography.caption))
@@ -173,15 +190,20 @@ pub struct ToolbarSection {
 
 impl ToolbarSection {
     fn accessible_label(&self) -> SharedString {
-        let aria_label: SharedString = match (&self.disabled_reason, self.disabled) {
-            (Some(reason), true) => format!("{}: {} ({})", self.caption, self.title, reason).into(),
-            _ => format!("{}: {}", self.caption, self.title).into(),
-        };
-
+        let mut aria_label = format!("{}: {}", self.caption, self.title);
+        if self.disabled
+            && let Some(reason) = &self.disabled_reason
+            && reason != &self.caption
+            && reason != &self.title
+        {
+            aria_label.push_str(" (");
+            aria_label.push_str(reason);
+            aria_label.push(')');
+        }
         match self.count {
             Some(1) => format!("{aria_label}, 1 commit").into(),
             Some(n) => format!("{aria_label}, {n} commits").into(),
-            None => aria_label,
+            None => aria_label.into(),
         }
     }
 
@@ -272,13 +294,22 @@ impl ToolbarSection {
 }
 
 impl RenderOnce for ToolbarSection {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = self.theme.colors;
         let typography = self.theme.typography;
         let interactive = !self.disabled;
 
         let aria_label = self.accessible_label();
         let debug_id = self.id.to_string();
+        let control_key = debug_id.clone();
+        let ring = motion::ring(
+            window,
+            cx,
+            &control_key,
+            self.focus_handle.as_ref(),
+            colors.border,
+            colors.focus_ring,
+        );
         let badge_id = format!("{debug_id}-count");
         let mut el = div()
             .id(self.id)
@@ -311,9 +342,16 @@ impl RenderOnce for ToolbarSection {
                 )
             })
             .when(interactive, |this| {
-                this.cursor_pointer()
-                    .hover(move |style| style.bg(colors.surface_hover))
-                    .focus_visible(move |style| style.bg(colors.surface_selected))
+                motion::hover(
+                    this,
+                    window,
+                    cx,
+                    &control_key,
+                    colors.surface,
+                    colors.surface_hover,
+                )
+                .cursor_pointer()
+                .focus_visible(move |style| style.border_1().border_color(ring))
             })
             .when(!interactive, gpui::Styled::cursor_default);
 
@@ -337,7 +375,7 @@ impl RenderOnce for ToolbarSection {
                     .flex_col()
                     .flex_1()
                     .min_w(px(0.0))
-                    .gap(px(2.0))
+                    .gap(px(Spacing::XS))
                     .child(
                         div()
                             .truncate()
@@ -355,22 +393,26 @@ impl RenderOnce for ToolbarSection {
                     ),
             )
             .when_some(self.count, |this, count| {
-                this.child(
-                    div()
-                        .debug_selector(move || badge_id.clone())
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(colors.surface_selected)
-                        .px(px(Spacing::SM))
-                        .py(px(2.0))
-                        .text_size(px(typography.caption))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(colors.accent_text)
-                        .child(count.to_string()),
-                )
+                this.child(count_badge(count, badge_id, &self.theme))
             })
             .when(self.dropdown, |this| {
                 this.child(Icon::ChevronDown.element(14.0, colors.text_secondary))
             })
     }
+}
+
+fn count_badge(count: u32, badge_id: String, theme: &Theme) -> gpui::Div {
+    let colors = theme.colors;
+    let typography = theme.typography;
+    div()
+        .debug_selector(move || badge_id.clone())
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(colors.surface_selected)
+        .px(px(Spacing::SM))
+        .py(px(Spacing::XS))
+        .text_size(px(typography.caption))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(colors.accent_text)
+        .child(count.to_string())
 }

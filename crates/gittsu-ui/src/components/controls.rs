@@ -94,7 +94,7 @@ impl RenderOnce for Checkbox {
             .items_center()
             .justify_center()
             .size(px(16.0))
-            .rounded(px(3.0))
+            .rounded(px(ControlMetrics::RADIUS_SM))
             .border_1()
             .border_color(if filled { colors.accent } else { colors.border })
             .bg(if filled {
@@ -108,9 +108,9 @@ impl RenderOnce for Checkbox {
             .when(!self.disabled, |this| {
                 this.focusable()
                     .tab_stop(true)
-                    .focus_visible(move |style| style.border_color(colors.accent))
+                    .focus_visible(move |style| style.border_color(colors.focus_ring))
                     .cursor_pointer()
-                    .hover(move |style| style.border_color(colors.accent))
+                    .hover(move |style| style.border_color(colors.focus_ring))
             });
         if !self.disabled
             && let Some(handler) = self.on_click
@@ -147,25 +147,26 @@ impl ProgressBar {
 }
 
 impl RenderOnce for ProgressBar {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = self.theme.colors;
         let (fill, opacity) = match self.fraction {
             Some(fraction) => (fraction.clamp(0.0, 1.0), 1.0),
             None => (0.35, 0.6),
         };
+        let shown = motion::value(window, cx, "progress-fill", fill, motion::SETTLE);
         div()
             .id("progress-bar")
             .role(Role::ProgressIndicator)
             .w_full()
             .h(px(4.0))
-            .rounded(px(2.0))
+            .rounded_full()
             .bg(colors.border_subtle)
             .overflow_hidden()
             .child(
                 div()
                     .h_full()
-                    .w(relative(fill))
-                    .rounded(px(2.0))
+                    .w(relative(shown))
+                    .rounded_full()
                     .bg(colors.accent)
                     .opacity(opacity),
             )

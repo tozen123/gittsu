@@ -1,5 +1,7 @@
 //! Compact bottom status bar showing branch, working-tree counts, and recent Git activity.
 
+use gittsu_ui::motion;
+use gpui::AnimationExt;
 use std::time::{Duration, Instant};
 
 use gittsu_core::{BranchState, Tracking};
@@ -83,7 +85,7 @@ impl WorkspaceView {
             {
                 return format!("{} · {progress}", op.label);
             }
-            return format!("{}…", op.label);
+            return op.label.to_string();
         }
         if self.state.load_state().error().is_some() {
             return "Repository load failed".to_owned();
@@ -149,6 +151,9 @@ impl WorkspaceView {
 
     fn status_bar_tree_summary(&self) -> (String, gpui::Hsla) {
         let colors = self.theme.colors;
+        if self.state.load_state().error().is_some() {
+            return (String::new(), colors.text_secondary);
+        }
         let Some(snapshot) = self.state.snapshot() else {
             return (String::new(), colors.text_muted);
         };
@@ -158,10 +163,10 @@ impl WorkspaceView {
             let suffix = if counts.conflicts == 1 { "" } else { "s" };
             (
                 format!("{} conflict{suffix}", counts.conflicts),
-                colors.danger,
+                colors.diff_removed_foreground,
             )
         } else if total == 0 {
-            ("Clean".to_owned(), colors.success)
+            ("Clean".to_owned(), colors.diff_added_foreground)
         } else if counts.staged > 0 {
             (
                 format!("{total} changed · {} staged", counts.staged),
@@ -199,7 +204,7 @@ impl WorkspaceView {
                         ..
                     },
                     Tracking::Known,
-                ) if *ahead > 0 || *behind > 0 => Some(format!("↑{ahead} ↓{behind}")),
+                ) if *ahead > 0 || *behind > 0 => Some(format!("{ahead} ahead, {behind} behind")),
                 _ => None,
             });
         let (tree_label, tree_color) = self.status_bar_tree_summary();
@@ -235,6 +240,8 @@ impl WorkspaceView {
                             .text_color(colors.text_primary)
                             .child(Icon::GitBranch.element(12.0, colors.text_secondary))
                             .min_w_0()
+                            .id("status-branch")
+                            .aria_label(branch_label.clone())
                             .child(div().min_w_0().truncate().child(branch_label)),
                     )
                     .when_some(ahead_behind, |el, sync_counts| {
@@ -262,14 +269,21 @@ impl WorkspaceView {
         let activity_icon = if failed {
             Icon::CircleAlert
         } else if is_busy {
-            Icon::RefreshCw
+            Icon::LoaderCircle
         } else if feedback.is_none() && self.last_activity.is_some() {
             Icon::CircleCheck
         } else {
             Icon::Info
         };
+        let state = if failed {
+            "failed"
+        } else if self.operation.is_some() {
+            "operation"
+        } else {
+            "idle"
+        };
         let activity_color = if failed {
-            colors.danger
+            colors.diff_removed_foreground
         } else if is_busy {
             colors.accent_text
         } else {
@@ -291,7 +305,11 @@ impl WorkspaceView {
                     .gap(px(Spacing::XS))
                     .text_color(activity_color)
                     .child(activity_icon.element(12.0, activity_color))
-                    .child(div().min_w_0().truncate().child(activity_text)),
+                    .aria_label(activity_text.clone())
+                    .child(div().min_w_0().truncate().child(activity_text))
+                    .with_animation(state, motion::reveal(motion::SETTLE), |el, t| {
+                        el.opacity(0.94 + 0.06 * t)
+                    }),
             )
             .when_some(feedback, |el, notice| {
                 el.child(
@@ -359,7 +377,12 @@ impl WorkspaceView {
                             .text_color(colors.text_secondary)
                             .child(detail),
                     )
-                }),
+                })
+                .with_animation(
+                    "status-detail-entry",
+                    motion::reveal(motion::SETTLE),
+                    |el, t| el.opacity(0.94 + 0.06 * t),
+                ),
         )
     }
 }

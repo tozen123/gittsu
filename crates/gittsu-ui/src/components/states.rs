@@ -111,19 +111,7 @@ impl RenderOnce for LoadingState {
             .justify_center()
             .p(px(Spacing::XXL))
             .gap(px(Spacing::SM))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(32.0))
-                    .h(px(32.0))
-                    .rounded(px(ControlMetrics::RADIUS_MD))
-                    .bg(colors.surface_elevated)
-                    .border_1()
-                    .border_color(colors.accent)
-                    .child(Icon::RefreshCw.element(16.0, colors.accent_text)),
-            )
+            .child(Icon::LoaderCircle.element(Spacing::XL, colors.accent_text))
             .child(
                 div()
                     .text_size(px(typography.section_heading))
@@ -256,19 +244,7 @@ impl RenderOnce for ErrorState {
             .justify_center()
             .p(px(Spacing::XXL))
             .gap(px(Spacing::MD))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(32.0))
-                    .h(px(32.0))
-                    .rounded(px(ControlMetrics::RADIUS_MD))
-                    .bg(colors.surface_elevated)
-                    .border_1()
-                    .border_color(colors.danger)
-                    .child(Icon::CircleAlert.element(16.0, colors.danger)),
-            )
+            .child(Icon::CircleAlert.element(16.0, colors.danger))
             .child(
                 div()
                     .text_size(px(typography.section_heading))
@@ -303,7 +279,12 @@ impl RenderOnce for ErrorState {
                             .border_color(colors.border)
                             .text_size(px(typography.caption))
                             .text_color(colors.text_secondary)
-                            .child(detail),
+                            .child(detail)
+                            .with_animation(
+                                "detail-entry",
+                                motion::reveal(motion::SETTLE),
+                                |el, t| el.opacity(0.94 + 0.06 * t),
+                            ),
                     )
                 },
             )
@@ -374,7 +355,7 @@ impl RenderOnce for FieldFrame {
                     .w_full()
                     .min_h(px(self.min_height))
                     .px(px(Spacing::SM))
-                    .py(px(6.0))
+                    .py(px(Spacing::XS))
                     .rounded(px(ControlMetrics::RADIUS_SM))
                     .bg(colors.background)
                     .border_1()
@@ -385,7 +366,6 @@ impl RenderOnce for FieldFrame {
                     })
                     .text_size(px(typography.secondary))
                     .text_color(colors.text_muted)
-                    .when(self.disabled, |this| this.opacity(0.75))
                     .child(self.placeholder),
             )
     }

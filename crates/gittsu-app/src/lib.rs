@@ -140,6 +140,16 @@ fn resolve_paths(config: &StartupConfig) -> anyhow::Result<AppPaths> {
     AppPaths::resolve().context("resolve OS standard directories")
 }
 
+#[cfg(windows)]
+fn observe_motion_preference(window: &mut gpui::Window, cx: &gpui::Context<WorkspaceView>) {
+    cx.observe_window_activation(window, |_, window, cx| {
+        if window.is_window_active() {
+            cx.set_reduce_motion(gittsu_platform::reduced_motion());
+        }
+    })
+    .detach();
+}
+
 fn run_with_config(config: &StartupConfig) -> ExitCode {
     let startup_instant = Instant::now();
 
@@ -184,6 +194,8 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
+            #[cfg(windows)]
+            cx.set_reduce_motion(gittsu_platform::reduced_motion());
             bind_application_actions(cx);
             let window_bounds = compute_initial_window_bounds(cx);
             let options = WindowOptions {
@@ -204,6 +216,8 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
 
             let opened = cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| {
+                    #[cfg(windows)]
+                    observe_motion_preference(window, cx);
                     WorkspaceView::with_services(
                         backend_for_window,
                         repos_for_window,

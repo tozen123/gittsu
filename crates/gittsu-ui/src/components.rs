@@ -6,7 +6,9 @@ use gpui::{
 };
 
 use crate::icons::Icon;
+use crate::motion;
 use crate::theme::{ControlMetrics, Spacing, Theme};
+use gpui::AnimationExt;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 

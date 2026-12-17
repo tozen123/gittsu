@@ -91,52 +91,57 @@ impl RenderOnce for Dialog {
         if let Some(handler) = self.on_dismiss {
             scrim = scrim.on_click(move |event, window, cx| handler(event, window, cx));
         }
-        scrim.child(
-            div()
-                .id("dialog-panel")
-                .role(Role::Dialog)
-                .aria_label(self.title.clone())
-                .occlude()
-                // Clicks inside the panel must not reach the dismissing scrim.
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .w(px(self.width))
-                .max_w(relative(0.9))
-                .flex()
-                .flex_col()
-                .gap(px(Spacing::MD))
-                .p(px(Spacing::XL))
-                .rounded(px(ControlMetrics::RADIUS_MD))
-                .bg(colors.surface)
-                .border_1()
-                .border_color(colors.border)
-                .shadow_lg()
-                .child(
-                    div()
-                        .text_size(px(typography.section_heading))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(colors.text_primary)
-                        .child(self.title),
-                )
-                .when_some(self.description, |this, description| {
-                    this.child(
+        scrim
+            .child(
+                div()
+                    .id("dialog-panel")
+                    .role(Role::Dialog)
+                    .aria_label(self.title.clone())
+                    .occlude()
+                    // Clicks inside the panel must not reach the dismissing scrim.
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .w(px(self.width))
+                    .max_w(relative(0.9))
+                    .flex()
+                    .flex_col()
+                    .gap(px(Spacing::MD))
+                    .p(px(Spacing::XL))
+                    .rounded(px(ControlMetrics::RADIUS_MD))
+                    .bg(colors.surface)
+                    .border_1()
+                    .border_color(colors.border)
+                    .max_h(relative(0.9))
+                    .overflow_y_scroll()
+                    .child(
                         div()
-                            .text_size(px(typography.secondary))
-                            .text_color(colors.text_secondary)
-                            .child(description),
+                            .text_size(px(typography.section_heading))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(colors.text_primary)
+                            .child(self.title),
                     )
-                })
-                .children(self.body)
-                .when(!self.actions.is_empty(), |this| {
-                    this.child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(Spacing::SM))
-                            .pt(px(Spacing::XS))
-                            .children(self.actions),
-                    )
-                }),
-        )
+                    .when_some(self.description, |this, description| {
+                        this.child(
+                            div()
+                                .text_size(px(typography.secondary))
+                                .text_color(colors.text_secondary)
+                                .child(description),
+                        )
+                    })
+                    .children(self.body)
+                    .when(!self.actions.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap(px(Spacing::SM))
+                                .pt(px(Spacing::XS))
+                                .children(self.actions),
+                        )
+                    }),
+            )
+            .with_animation("dialog-entry", motion::reveal(motion::SNAPPY), |el, t| {
+                el.opacity(0.94 + 0.06 * t)
+            })
     }
 }
 
@@ -225,7 +230,7 @@ impl RenderOnce for Notice {
         let colors = self.theme.colors;
         let typography = self.theme.typography;
         let (icon, accent) = match self.tone {
-            NoticeTone::Info => (Icon::Info, colors.accent),
+            NoticeTone::Info => (Icon::Info, colors.text_secondary),
             NoticeTone::Success => (Icon::CircleCheck, colors.success),
             NoticeTone::Error => (Icon::CircleAlert, colors.danger),
         };
@@ -289,16 +294,7 @@ impl RenderOnce for Notice {
                     )
                     .when_some(self.on_dismiss, |this, handler| {
                         this.child(
-                            div()
-                                .id("notice-dismiss")
-                                .debug_selector(|| "notice-dismiss".to_owned())
-                                .role(Role::Button)
-                                .aria_label("Dismiss")
-                                .cursor_pointer()
-                                .rounded(px(ControlMetrics::RADIUS_SM))
-                                .p(px(2.0))
-                                .hover(move |style| style.bg(colors.surface_hover))
-                                .child(Icon::X.element(14.0, colors.text_secondary))
+                            IconButton::new("notice-dismiss", Icon::X, "Dismiss", self.theme)
                                 .on_click(move |event, window, cx| handler(event, window, cx)),
                         )
                     }),
@@ -307,10 +303,15 @@ impl RenderOnce for Notice {
                 this.when_some(self.detail, |this, detail| {
                     this.child(
                         div()
-                            .pl(px(22.0))
+                            .pl(px(Spacing::XXL))
                             .text_size(px(typography.caption))
                             .text_color(colors.text_muted)
-                            .child(detail),
+                            .child(detail)
+                            .with_animation(
+                                "detail-entry",
+                                motion::reveal(motion::SETTLE),
+                                |el, t| el.opacity(0.94 + 0.06 * t),
+                            ),
                     )
                 })
             })
