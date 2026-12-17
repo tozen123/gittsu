@@ -129,6 +129,10 @@ fn scanner_visits_nested_operations_and_views() {
         "workspace/git_actions.rs",
         "workspace/overlays.rs",
         "workspace/main_pane.rs",
+        "workspace/history.rs",
+        "workspace/changes.rs",
+        "diff_viewer/split.rs",
+        "diff_viewer/unified.rs",
     ] {
         assert!(
             sources.contains(&src.join(file)),
@@ -174,6 +178,44 @@ fn subprocess_execution_stays_isolated_outside_core_ui_workspace_and_platform() 
                     && !production_section.contains("process::Command"),
                 "subprocess execution is forbidden in `{crate_name}` ({})",
                 path.display()
+            );
+        }
+    }
+}
+
+/// Complement interaction tests with a narrow check for direct work in presentation modules.
+/// This cannot detect indirect calls or aliases. Review callback boundaries separately.
+#[test]
+fn presentation_modules_delegate_loading_and_projection() {
+    let src = workspace_root().join("crates/gittsu-workspace/src/workspace");
+    for module in [
+        "sidebar",
+        "history",
+        "changes",
+        "toolbar",
+        "main_pane",
+        "overlays",
+    ] {
+        let file = src.join(format!("{module}.rs"));
+        let source = fs::read_to_string(file).expect("read pane");
+        let code = source
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or_default())
+            .flat_map(str::split_whitespace)
+            .collect::<String>();
+        for call in [
+            "build_commit_graph(",
+            "index_split_hunks(",
+            "build_split_diff_rows(",
+            "flatten_diff_rows(",
+            ".background_executor(",
+            ".spawn(",
+            ".backend.",
+            "std::fs::",
+        ] {
+            assert!(
+                !code.contains(call),
+                "{module} must delegate {call} to the state or loading layer"
             );
         }
     }

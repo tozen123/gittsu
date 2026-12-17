@@ -237,7 +237,14 @@ fn diff_view_mode_switches_between_unified_and_split_on_changes_and_history(
         ));
     });
 
+    let unified = cx.debug_bounds("diff-row-1").expect("visible unified line");
+    assert_eq!(unified.size.height, px(ControlMetrics::DIFF_ROW_HEIGHT));
     click(cx, "file-diff-view-split");
+    let split = cx
+        .debug_bounds("split-diff-row-1")
+        .expect("visible paired line");
+    assert_eq!(split.size.height, unified.size.height);
+    assert!(split.size.width > px(0.0));
     cx.read(|cx| {
         assert_eq!(view.read(cx).diff_view_mode(), DiffViewMode::Split);
     });
@@ -252,6 +259,7 @@ fn diff_view_mode_switches_between_unified_and_split_on_changes_and_history(
     view.update(cx, |ws, cx| ws.set_tab(SidebarTab::History, cx));
     cx.run_until_parked();
     click(cx, "commit-diff-view-split");
+    assert!(cx.debug_bounds("split-diff-row-1").is_some());
     cx.read(|cx| {
         let ws = view.read(cx);
         assert_eq!(ws.diff_view_mode(), DiffViewMode::Split);

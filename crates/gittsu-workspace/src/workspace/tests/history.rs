@@ -102,6 +102,22 @@ fn capped_wide_history_keeps_a_clickable_viewport_and_reuses_geometry(cx: &mut T
         assert_eq!(ws.commit_graph().max_lanes(), 8);
         Arc::clone(&ws.cached_commit_graph)
     });
+    view.update(cx, |ws, cx| {
+        ws.commits_scroll_handle
+            .scroll_to_item(199, gpui::ScrollStrategy::Bottom);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let last = cx
+        .debug_bounds("commit-row-199")
+        .expect("last row after scroll");
+    assert!(last.center().y < viewport.origin.y + viewport.size.height);
+    cx.simulate_click(
+        gpui::point(viewport.center().x, last.center().y),
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    cx.read(|cx| assert_eq!(view.read(cx).state.selected_commit(), Some("commit-199")));
     view.update(cx, WorkspaceView::refresh);
     cx.run_until_parked();
     cx.read(|cx| assert!(Arc::ptr_eq(&before, &view.read(cx).cached_commit_graph)));

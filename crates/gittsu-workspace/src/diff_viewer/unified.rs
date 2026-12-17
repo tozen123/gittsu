@@ -113,6 +113,7 @@ pub fn render_diff_row(index: usize, row: &DiffRow, theme: &Theme) -> gpui::Stat
     match row {
         DiffRow::HunkHeader { header, .. } => div()
             .id(("diff-row", index))
+            .debug_selector(move || format!("diff-row-{index}"))
             .flex()
             .items_center()
             .w_full()
@@ -148,6 +149,7 @@ pub fn render_diff_row(index: usize, row: &DiffRow, theme: &Theme) -> gpui::Stat
 
             div()
                 .id(("diff-row", index))
+                .debug_selector(move || format!("diff-row-{index}"))
                 .flex()
                 .items_center()
                 .w_full()

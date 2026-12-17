@@ -163,6 +163,7 @@ pub fn render_split_diff_row(
     match row {
         SplitDiffRow::HunkHeader { header, .. } => div()
             .id(("split-diff-row", index))
+            .debug_selector(move || format!("split-diff-row-{index}"))
             .flex()
             .items_center()
             .w_full()
@@ -177,6 +178,7 @@ pub fn render_split_diff_row(
             .child(header.clone()),
         SplitDiffRow::Pair { left, right } => div()
             .id(("split-diff-row", index))
+            .debug_selector(move || format!("split-diff-row-{index}"))
             .flex()
             .items_center()
             .w_full()
