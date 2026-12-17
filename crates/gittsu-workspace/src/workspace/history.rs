@@ -6,8 +6,12 @@ impl WorkspaceView {
         let theme = self.theme;
 
         if self.state.load_state().is_loading() && self.state.snapshot().is_none() {
-            return LoadingState::new("Loading history", "Reading commit summariesÃ¢â‚¬Â¦", theme)
-                .into_any_element();
+            return LoadingState::new(
+                "Loading history",
+                "Reading commit summariesÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦",
+                theme,
+            )
+            .into_any_element();
         }
 
         if self.state.load_state().error().is_some() {
@@ -128,12 +132,40 @@ impl WorkspaceView {
     }
 }
 
+// GraphRow clones only shared slice handles. Convert segments on demand during paint.
+struct RowPaths(GraphRow);
+
+fn cell_edge(edge: &gittsu_core::GraphEdge) -> GraphCellEdge {
+    GraphCellEdge {
+        from_lane: edge.from_lane,
+        to_lane: edge.to_lane,
+        color_index: edge.color_index,
+    }
+}
+
+impl gittsu_ui::GraphCellPaths for RowPaths {
+    fn rails(&self) -> impl Iterator<Item = GraphCellLane> {
+        self.0.pass_through.iter().map(|lane| GraphCellLane {
+            lane: lane.lane,
+            color_index: lane.color_index,
+        })
+    }
+
+    fn incoming(&self) -> impl Iterator<Item = GraphCellEdge> {
+        self.0.incoming.iter().map(cell_edge)
+    }
+
+    fn outgoing(&self) -> impl Iterator<Item = GraphCellEdge> {
+        self.0.outgoing.iter().map(cell_edge)
+    }
+}
+
 fn build_graph_cell(
     row: &GraphRow,
     max_lanes: usize,
     is_selected: bool,
     theme: &Theme,
-) -> CommitGraphCell {
+) -> impl IntoElement + use<> {
     CommitGraphCell::new(
         row.lane,
         row.color_index,
@@ -143,35 +175,7 @@ fn build_graph_cell(
         max_lanes,
         *theme,
     )
-    .pass_through(
-        row.pass_through
-            .iter()
-            .map(|lane| GraphCellLane {
-                lane: lane.lane,
-                color_index: lane.color_index,
-            })
-            .collect(),
-    )
-    .incoming(
-        row.incoming
-            .iter()
-            .map(|edge| GraphCellEdge {
-                from_lane: edge.from_lane,
-                to_lane: edge.to_lane,
-                color_index: edge.color_index,
-            })
-            .collect(),
-    )
-    .outgoing(
-        row.outgoing
-            .iter()
-            .map(|edge| GraphCellEdge {
-                from_lane: edge.from_lane,
-                to_lane: edge.to_lane,
-                color_index: edge.color_index,
-            })
-            .collect(),
-    )
+    .with_paths(RowPaths(row.clone()))
 }
 
 fn render_commit_row(

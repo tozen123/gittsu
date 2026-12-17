@@ -430,8 +430,8 @@ impl Theme {
                 selection: rgba(0x3BB4_DB47).into(),
                 overlay: rgba(0x1E1D_1A59).into(),
                 graph_lanes: [
-                    rgb(0x0026_93B8).into(),
-                    rgb(0x00B8_7818).into(),
+                    rgb(0x001F_799B).into(),
+                    rgb(0x00A5_6914).into(),
                     rgb(0x003A_8543).into(),
                     rgb(0x00C2_4F3C).into(),
                     rgb(0x0078_58B5).into(),
@@ -482,6 +482,17 @@ mod tests {
         for theme in [Theme::dark(), Theme::light()] {
             let lanes = theme.colors.graph_lanes;
             for (i, a) in lanes.iter().enumerate() {
+                for surface in [
+                    theme.colors.surface,
+                    theme.colors.surface_hover,
+                    theme.colors.surface_selected,
+                ] {
+                    assert!(
+                        contrast_ratio(*a, surface) >= 3.0,
+                        "lane {i} lacks contrast in {:?}",
+                        theme.mode
+                    );
+                }
                 for b in &lanes[i + 1..] {
                     assert_ne!(a, b);
                 }

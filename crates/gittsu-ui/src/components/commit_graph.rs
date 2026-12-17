@@ -1,8 +1,8 @@
 //! GPU-rendered swimlane cell for the virtualized commit history network graph.
 
 use gpui::{
-    App, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, RenderOnce, Window, canvas, fill,
-    point, prelude::*, px, size,
+    Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, Window, canvas, fill, point, prelude::*,
+    px, size,
 };
 
 use crate::theme::{ControlMetrics, Theme};
@@ -37,8 +37,17 @@ pub struct GraphCellEdge {
     pub color_index: usize,
 }
 
+/// Geometry borrowed at paint time from a shared row. No per-frame path buffers.
+pub trait GraphCellPaths: 'static {
+    /// Vertical rails that bypass this node.
+    fn rails(&self) -> impl Iterator<Item = GraphCellLane>;
+    /// Rail segments arriving at this node.
+    fn incoming(&self) -> impl Iterator<Item = GraphCellEdge>;
+    /// Rail segments leaving this node.
+    fn outgoing(&self) -> impl Iterator<Item = GraphCellEdge>;
+}
+
 /// Presentation data for a single commit row's network graph cell.
-#[derive(IntoElement)]
 pub struct CommitGraphCell {
     lane: usize,
     color_index: usize,
@@ -46,9 +55,6 @@ pub struct CommitGraphCell {
     is_selected: bool,
     has_incoming: bool,
     max_lanes: usize,
-    pass_through: Vec<GraphCellLane>,
-    incoming: Vec<GraphCellEdge>,
-    outgoing: Vec<GraphCellEdge>,
     theme: Theme,
 }
 
@@ -71,32 +77,8 @@ impl CommitGraphCell {
             is_selected,
             has_incoming,
             max_lanes,
-            pass_through: Vec::new(),
-            incoming: Vec::new(),
-            outgoing: Vec::new(),
             theme,
         }
-    }
-
-    /// Sets vertical pass-through rails continuing through this row.
-    #[must_use]
-    pub fn pass_through(mut self, lanes: Vec<GraphCellLane>) -> Self {
-        self.pass_through = lanes;
-        self
-    }
-
-    /// Sets converging incoming edges entering this commit's node from above.
-    #[must_use]
-    pub fn incoming(mut self, edges: Vec<GraphCellEdge>) -> Self {
-        self.incoming = edges;
-        self
-    }
-
-    /// Sets outgoing edges leaving this commit's node toward parent lanes below.
-    #[must_use]
-    pub fn outgoing(mut self, edges: Vec<GraphCellEdge>) -> Self {
-        self.outgoing = edges;
-        self
     }
 
     /// Computes the logical pixel width of the graph column for `max_lanes`.
@@ -145,8 +127,9 @@ fn paint_circle(center: Point<Pixels>, radius: f32, color: Hsla, window: &mut Wi
     window.paint_quad(fill(bounds, color).corner_radii(r));
 }
 
-impl RenderOnce for CommitGraphCell {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+impl CommitGraphCell {
+    /// Build a canvas that reads shared geometry only when its row is visible.
+    pub fn with_paths(self, paths: impl GraphCellPaths) -> impl IntoElement {
         let width = Self::column_width(self.max_lanes);
         let theme = self.theme;
         let row_bg = if self.is_selected {
@@ -163,7 +146,7 @@ impl RenderOnce for CommitGraphCell {
                 let center_y = bounds.origin.y + bounds.size.height * 0.5;
                 let node_x = lane_x(bounds.origin.x, self.lane);
 
-                for rail in &self.pass_through {
+                for rail in paths.rails() {
                     let x = lane_x(bounds.origin.x, rail.lane);
                     let color = lane_color(&theme, rail.color_index);
                     stroke_line(point(x, top), point(x, bottom), color, window);
@@ -174,7 +157,7 @@ impl RenderOnce for CommitGraphCell {
                     stroke_line(point(node_x, top), point(node_x, center_y), color, window);
                 }
 
-                for edge in &self.incoming {
+                for edge in paths.incoming() {
                     let from_x = lane_x(bounds.origin.x, edge.from_lane);
                     let to_x = lane_x(bounds.origin.x, edge.to_lane);
                     let color = lane_color(&theme, edge.color_index);
@@ -185,7 +168,7 @@ impl RenderOnce for CommitGraphCell {
                     }
                 }
 
-                for edge in &self.outgoing {
+                for edge in paths.outgoing() {
                     let from_x = lane_x(bounds.origin.x, edge.from_lane);
                     let to_x = lane_x(bounds.origin.x, edge.to_lane);
                     let color = lane_color(&theme, edge.color_index);
