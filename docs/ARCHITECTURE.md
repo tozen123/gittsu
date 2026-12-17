@@ -34,10 +34,10 @@ The composition root constructs `Arc<dyn GitBackend>` for reads and an optional 
 | Owner | Data and decisions | Lifetime |
 | --- | --- | --- |
 | `gittsu-core::RepositoryState` | Accepted snapshot, selected indices, derived counts and load status | One active snapshot, retained while refreshing the same repository |
-| `workspace/session.rs` | Draft text and its revision pair, notices, dialog focus and invalidation | Per repository within this window. Drafts are memory-only |
+| `workspace/session.rs` | Draft text and its revision pair, notices, completed activity, dialog focus and invalidation | Per repository within this window. Drafts are memory-only |
 | `workspace/loading.rs` | Discovery, snapshot requests, lazy file and commit details, recent-record scheduling | Request generation and repository ID. Detail loads also follow selection and side |
 | `workspace/git_actions.rs` | Review requests, branch loading, one active write, progress, cancellation and outcomes | Dialog, branch or operation generation plus the captured target |
-| `workspace.rs` and the pane modules | Keyboard routing, navigation, layout and delegated rendering in `toolbar`, `sidebar`, `main_pane` and `overlays` | One window |
+| `workspace.rs` and the pane modules | Keyboard routing, navigation, layout and delegated rendering in `toolbar`, `sidebar`, `changes`, `history`, `main_pane`, `status_bar` and `overlays` | One window |
 | `gittsu-ui` | Control families under `components/` and text selection, composition and edit revisions in `text_input.rs` | GPUI handle or element |
 | `gittsu-git` | Read policy, history cache, exact review identities, command policy, subprocess lifetime and diagnostics | One backend or command. Keep command construction separate from pipe handling |
 | `gittsu-platform` | Native paths, dialogs and serialized replacement of settings and recents | Per-user files, shared by application windows |
@@ -48,7 +48,7 @@ The composition root constructs `Arc<dyn GitBackend>` for reads and an optional 
 2. Increment the request generation before spawning work. Capture the identity and owned inputs. Use GPUI's background executor for blocking work. Release entity borrows before awaiting anything.
 3. Accept a completion only when its generation and repository still match. For details also verify the requested selection. Dropping an old task cannot guarantee an already running worker stopped.
 4. Apply the accepted result and recompute selected indices and counts together. Schedule recent-path persistence only after a successful open. A refresh may retain the old view for browsing while it runs. Block writes until authoritative state returns.
-5. Represent failure explicitly. An unavailable history or upstream has its own state. A repository load error must never produce a clean working tree. Retain only the latest successful history cache entry keyed by worktree and full HEAD ID.
+5. Represent failure explicitly. An unavailable history or upstream has its own state. A repository load error must never produce a clean working tree. Retain only the latest successful history cache entry keyed by worktree, full HEAD ID, symbolic HEAD name and ref fingerprint.
 
 ## Write lifecycle
 
@@ -61,6 +61,13 @@ The composition root constructs `Arc<dyn GitBackend>` for reads and an optional 
 | Complete | Check operation generation. Send feedback to the originating repository. Clear only the submitted draft revision. Refresh an active target after success, failure or cancellation | Type a new draft or switch repositories while a commit runs |
 
 A reviewed hunk uses a content digest and Git's index lock. Discard rechecks the index, paths, status and on-disk contents, then restores and cleans in separate commands. That sequence cannot provide a filesystem transaction. A push binds the configured target and current tip to an explicit destination ref. See [Git backend](GIT_BACKEND.md) for limitations, cancellation semantics and recovery.
+
+## Derived views
+
+- `workspace/sidebar.rs` owns the available space and tab switch. `changes.rs` owns file rows and the commit panel. `history.rs` owns the history viewport, graph presentation and badges. Both virtual lists need a definite viewport after headers and notices take their share.
+- `gittsu-git` orders visible commits and supplies partial-history reasons. The snapshot worker builds the pure core graph, reusing it only for the same repository and shared history allocation. Publish the snapshot and geometry together after checking identity and generation.
+- `diff_viewer/unified.rs` indexes hunk starts. `diff_viewer/split.rs` indexes contiguous context and edit ranges. The workspace starts split preparation on demand, outside render. Accept it only for the same repository, diff generation and shared hunk allocation. Reuse the result across mode toggles and invalidate it when the source changes.
+- `status_bar.rs` projects state and schedules relative time updates from activity events. A repository load failure overrides old activity. Session changes save and restore activity independently of the operation currently running.
 
 ## Resource boundaries
 

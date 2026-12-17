@@ -1,0 +1,213 @@
+use super::*;
+
+#[gpui::test]
+fn repository_switching_and_failure_states_transition_cleanly(cx: &mut TestAppContext) {
+    let backend = Arc::new(MockGitBackend::standard());
+    let repos = backend.repositories().to_vec();
+    let clean_repo_id = repos[1].id.clone();
+    let broken_repo_id = repos[2].id.clone();
+
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+    cx.run_until_parked();
+
+    view.update(cx, |ws, cx| ws.select_repository(clean_repo_id.clone(), cx));
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.active_repo_id(), Some(&clean_repo_id));
+        assert!(
+            ws.state()
+                .snapshot()
+                .is_some_and(RepositorySnapshot::is_clean)
+        );
+    });
+
+    view.update(cx, |ws, cx| {
+        ws.select_repository(broken_repo_id.clone(), cx);
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.active_repo_id(), Some(&broken_repo_id));
+        assert_eq!(ws.status_bar_message(), "Repository load failed");
+        assert!(matches!(ws.state().load_state(), LoadState::Failed(_)));
+        assert!(ws.state().snapshot().is_none());
+    });
+}
+
+#[gpui::test]
+fn stale_background_response_from_previous_repo_is_discarded(cx: &mut TestAppContext) {
+    let alpha = make_snapshot("repo:a", "alpha", &["a.rs"]);
+    let beta = make_snapshot("repo:b", "beta", &["b.rs"]);
+
+    let alpha_calls = Arc::new(AtomicUsize::new(0));
+    let beta_calls = Arc::new(AtomicUsize::new(0));
+
+    let repos = vec![alpha.summary.clone(), beta.summary.clone()];
+    let backend = Arc::new(CountingBackend {
+        alpha: alpha.clone(),
+        beta: beta.clone(),
+        alpha_calls: Arc::clone(&alpha_calls),
+        beta_calls: Arc::clone(&beta_calls),
+    });
+
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+
+    let stale_generation = cx.read(|cx| view.read(cx).request_generation());
+    assert_eq!(stale_generation, 1);
+
+    view.update(cx, |ws, cx| {
+        ws.select_repository(beta.summary.id.clone(), cx);
+    });
+    let active_generation = cx.read(|cx| view.read(cx).request_generation());
+    assert_eq!(active_generation, 2);
+
+    cx.run_until_parked();
+    assert_eq!(beta_calls.load(Ordering::SeqCst), 1);
+
+    view.update(cx, |ws, cx| {
+        ws.apply_background_result(
+            &alpha.summary.id,
+            stale_generation,
+            Ok((alpha.clone(), Arc::default())),
+            cx,
+        );
+    });
+    view.update(cx, |ws, cx| {
+        ws.apply_background_result(
+            &alpha.summary.id,
+            active_generation,
+            Ok((alpha.clone(), Arc::default())),
+            cx,
+        );
+    });
+
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.active_repo_id(), Some(&beta.summary.id));
+        let snapshot = ws.state().snapshot().expect("repo B should be loaded");
+        assert_eq!(snapshot.summary.id, beta.summary.id);
+        assert_eq!(ws.state().selected_file(), Some(Path::new("b.rs")));
+    });
+}
+
+#[gpui::test]
+fn refresh_preserves_existing_file_selection_and_clears_removed_file(cx: &mut TestAppContext) {
+    let initial = make_snapshot("repo:seq", "seq", &["first.rs", "second.rs"]);
+    let refresh_keeps_second = make_snapshot("repo:seq", "seq", &["second.rs", "third.rs"]);
+    let refresh_removes_second = make_snapshot("repo:seq", "seq", &["third.rs"]);
+
+    let repos = vec![initial.summary.clone()];
+    let backend = Arc::new(SequencedBackend::new(vec![
+        Ok(initial),
+        Ok(refresh_keeps_second),
+        Ok(refresh_removes_second),
+    ]));
+
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+    cx.run_until_parked();
+
+    view.update(cx, |ws, cx| ws.select_file(Path::new("second.rs"), cx));
+    cx.read(|cx| {
+        assert_eq!(
+            view.read(cx).state().selected_file(),
+            Some(Path::new("second.rs"))
+        );
+    });
+
+    view.update(cx, WorkspaceView::refresh);
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(
+            view.read(cx).state().selected_file(),
+            Some(Path::new("second.rs"))
+        );
+    });
+
+    view.update(cx, WorkspaceView::refresh);
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).state().selected_file(), None);
+    });
+}
+
+#[gpui::test]
+fn operations_are_serialized_and_refresh_the_repository(cx: &mut TestAppContext) {
+    let (view, ops, cx) =
+        workspace_with_operations(cx, MockGitBackend::standard(), WorkspaceServices::default());
+    let generation = cx.read(|cx| view.read(cx).request_generation());
+
+    view.update(cx, |ws, cx| {
+        assert!(ws.stage_paths(vec![PathBuf::from("a")], cx));
+        assert!(ws.is_operation_running());
+        assert!(
+            !ws.unstage_paths(vec![PathBuf::from("b")], cx),
+            "a second operation must wait for the first"
+        );
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        ops.calls(),
+        vec![MockOperationCall::Stage(vec![PathBuf::from("a")])]
+    );
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert!(!ws.is_operation_running());
+        assert!(
+            ws.request_generation() > generation,
+            "operations refresh status"
+        );
+    });
+}
+
+#[gpui::test]
+fn mismatched_snapshot_never_becomes_a_command_target(cx: &mut TestAppContext) {
+    let backend = MockGitBackend::standard();
+    let first = backend.repositories()[0].id.clone();
+    let second = backend
+        .load_snapshot(&backend.repositories()[1])
+        .expect("other");
+    let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    view.update(cx, |ws, cx| {
+        ws.apply_background_result(
+            &first,
+            ws.request_generation(),
+            Ok((second, Arc::default())),
+            cx,
+        );
+        assert!(matches!(ws.state.load_state(), LoadState::Failed(_)));
+        assert!(!ws.stage_paths(vec!["a".into()], cx));
+    });
+    assert_eq!(ops.calls(), vec![]);
+}
+
+#[gpui::test]
+fn failed_refresh_overrides_previous_activity_until_recovery(cx: &mut TestAppContext) {
+    let (view, _, cx) =
+        workspace_with_operations(cx, MockGitBackend::standard(), WorkspaceServices::default());
+    view.update(cx, |ws, cx| {
+        let id = ws.active_repo_id.clone().expect("repository");
+        ws.record_activity(&id, "Fetched", cx);
+        ws.refresh(cx);
+        ws.apply_background_result(
+            &id,
+            ws.request_generation(),
+            Err(GitError::BackendFailure {
+                message: "refresh failed".into(),
+                detail: String::new(),
+            }),
+            cx,
+        );
+        assert_eq!(ws.status_bar_message(), "Repository load failed");
+        assert!(ws.state.snapshot().is_none());
+        ws.refresh(cx);
+    });
+    cx.run_until_parked();
+    cx.read(|cx| assert_eq!(view.read(cx).status_bar_message(), "Refreshed just now"));
+}

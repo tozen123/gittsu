@@ -1,0 +1,387 @@
+use super::*;
+
+#[gpui::test]
+fn changes_history_switching_and_selection_work(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.bind_keys(default_keybindings()));
+
+    let backend = Arc::new(MockGitBackend::standard());
+    let repos = backend.repositories().to_vec();
+
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.state().active_tab(), SidebarTab::Changes);
+        assert!(ws.state().snapshot().is_some());
+        assert!(ws.state().selected_file().is_some());
+    });
+
+    let first_file = cx.read(|cx| view.read(cx).state().selected_file().map(Path::to_path_buf));
+    cx.dispatch_action(SelectNextItem);
+    cx.run_until_parked();
+
+    let second_file = cx.read(|cx| view.read(cx).state().selected_file().map(Path::to_path_buf));
+    assert_ne!(first_file, second_file);
+
+    cx.dispatch_action(ShowHistory);
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.state().active_tab(), SidebarTab::History);
+        assert!(ws.state().selected_commit().is_some());
+    });
+
+    let first_commit = cx.read(|cx| view.read(cx).state().selected_commit().map(str::to_owned));
+    cx.dispatch_action(SelectNextItem);
+    cx.run_until_parked();
+    let second_commit = cx.read(|cx| view.read(cx).state().selected_commit().map(str::to_owned));
+    assert_ne!(first_commit, second_commit);
+
+    cx.dispatch_action(ShowChanges);
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).state().active_tab(), SidebarTab::Changes);
+    });
+}
+
+#[gpui::test]
+fn toggle_theme_action_switches_between_dark_and_light_modes(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.bind_keys(default_keybindings()));
+
+    let backend = Arc::new(MockGitBackend::standard());
+    let repos = backend.repositories().to_vec();
+
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+    cx.run_until_parked();
+
+    // The default preference follows the OS; the test window reports a light appearance.
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).theme_preference(), ThemePreference::System);
+        assert_eq!(view.read(cx).theme_mode(), ThemeMode::Light);
+    });
+
+    cx.dispatch_action(ToggleTheme);
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).theme_mode(), ThemeMode::Dark);
+        assert_eq!(view.read(cx).theme_preference(), ThemePreference::Dark);
+    });
+
+    cx.dispatch_action(ToggleTheme);
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).theme_mode(), ThemeMode::Light);
+    });
+}
+
+#[gpui::test]
+fn header_sections_toggle_repo_menu_and_keep_disabled_sync_inert(cx: &mut TestAppContext) {
+    let backend = Arc::new(MockGitBackend::standard());
+    let repos = backend.repositories().to_vec();
+
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+    cx.run_until_parked();
+
+    let repo_bounds = cx
+        .debug_bounds("toolbar-repo-selector")
+        .expect("repository section should render");
+    let branch_bounds = cx
+        .debug_bounds("toolbar-branch-selector")
+        .expect("branch section should render");
+    let sync_bounds = cx
+        .debug_bounds("toolbar-sync-action")
+        .expect("sync section should render");
+
+    // Sections sit left-to-right: repository, branch, sync; repository spans the sidebar.
+    assert!(repo_bounds.origin.x < branch_bounds.origin.x);
+    assert!(branch_bounds.origin.x < sync_bounds.origin.x);
+    assert_eq!(repo_bounds.size.width, px(ControlMetrics::SIDEBAR_WIDTH));
+
+    cx.simulate_click(repo_bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.read(|cx| assert!(view.read(cx).is_menu_open(OpenMenu::Repository)));
+
+    cx.simulate_click(repo_bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.read(|cx| assert!(!view.read(cx).is_menu_open(OpenMenu::Repository)));
+
+    // Disabled branch and sync sections must not open menus or change state.
+    cx.simulate_click(branch_bounds.center(), gpui::Modifiers::none());
+    cx.simulate_click(sync_bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.read(|cx| assert!(!view.read(cx).is_menu_open(OpenMenu::Repository)));
+}
+
+#[gpui::test]
+fn toggling_theme_preserves_the_single_resolved_font_family(cx: &mut TestAppContext) {
+    let backend = Arc::new(MockGitBackend::standard());
+    let repos = backend.repositories().to_vec();
+
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+    cx.run_until_parked();
+
+    let initial = cx.read(|cx| view.read(cx).theme.typography.font_family);
+    assert!(Typography::FONT_FAMILY_CANDIDATES.contains(&initial));
+
+    view.update(cx, WorkspaceView::toggle_theme);
+    cx.read(|cx| {
+        let theme = view.read(cx).theme;
+        assert_eq!(theme.mode, ThemeMode::Dark);
+        assert_eq!(theme.typography.font_family, initial);
+    });
+}
+
+#[test]
+fn sidebar_width_is_clamped_to_min_max_and_main_pane_room() {
+    let (min, max) = (
+        ControlMetrics::SIDEBAR_MIN_WIDTH,
+        ControlMetrics::SIDEBAR_MAX_WIDTH,
+    );
+    assert!((clamp_sidebar_width(50.0, 1600.0) - min).abs() < f32::EPSILON);
+    assert!((clamp_sidebar_width(400.0, 1600.0) - 400.0).abs() < f32::EPSILON);
+    assert!((clamp_sidebar_width(5000.0, 1600.0) - max).abs() < f32::EPSILON);
+    // Narrow window: the main pane keeps its minimum width.
+    let narrow = 900.0;
+    let expected = narrow - ControlMetrics::MAIN_PANE_MIN_WIDTH;
+    assert!((clamp_sidebar_width(800.0, narrow) - expected).abs() < f32::EPSILON);
+    // Window too small for both minimums: never below the sidebar minimum.
+    assert!((clamp_sidebar_width(800.0, 300.0) - min).abs() < f32::EPSILON);
+}
+
+#[gpui::test]
+fn dragging_the_sidebar_handle_resizes_sidebar_and_repo_section(cx: &mut TestAppContext) {
+    let backend = Arc::new(MockGitBackend::standard());
+    let repos = backend.repositories().to_vec();
+
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+    cx.run_until_parked();
+
+    let handle = cx
+        .debug_bounds("sidebar-resize-handle")
+        .expect("sidebar resize handle should render");
+    let start = handle.center();
+    let target = gpui::point(start.x + px(120.0), start.y);
+
+    cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(target, MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(target, MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    let width = cx.read(|cx| view.read(cx).sidebar_width());
+    let window_width = cx.update(|window, _| f32::from(window.viewport_size().width));
+    let expected = clamp_sidebar_width(f32::from(target.x), window_width);
+    assert!(
+        (width - expected).abs() < 0.5,
+        "width {width} != {expected}"
+    );
+    assert!(width > ControlMetrics::SIDEBAR_WIDTH);
+    cx.read(|cx| assert!(!view.read(cx).sidebar_resizing));
+
+    let repo_bounds = cx
+        .debug_bounds("toolbar-repo-selector")
+        .expect("repository section should render");
+    assert!((f32::from(repo_bounds.size.width) - width).abs() < 0.5);
+
+    // Moving after release must not resize any further.
+    cx.simulate_mouse_move(
+        gpui::point(target.x + px(80.0), target.y),
+        None,
+        gpui::Modifiers::none(),
+    );
+    cx.run_until_parked();
+    let after = cx.read(|cx| view.read(cx).sidebar_width());
+    assert!((after - width).abs() < f32::EPSILON);
+}
+
+#[gpui::test]
+fn hamburger_menu_switches_appearance_and_closes(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.bind_keys(default_keybindings()));
+    let backend = Arc::new(MockGitBackend::standard());
+    let repos = backend.repositories().to_vec();
+
+    let (view, cx): (_, &mut VisualTestContext) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+    cx.run_until_parked();
+
+    let menu_button = cx
+        .debug_bounds("toolbar-app-menu")
+        .expect("hamburger button should render");
+    cx.simulate_click(menu_button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.read(|cx| assert!(view.read(cx).is_menu_open(OpenMenu::App)));
+
+    let light = cx
+        .debug_bounds("app-menu-theme-light")
+        .expect("light appearance item should render");
+    cx.simulate_click(light.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.theme_mode(), ThemeMode::Light);
+        assert!(
+            !view.is_menu_open(OpenMenu::App),
+            "choosing an item closes the menu"
+        );
+    });
+
+    // Escape closes an open menu without touching the selection.
+    cx.simulate_click(menu_button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.dispatch_action(ClearSelection);
+    cx.run_until_parked();
+    cx.read(|cx| assert!(!view.read(cx).is_menu_open(OpenMenu::App)));
+
+    // Clicking outside the menu (on the backdrop) closes it too.
+    cx.simulate_click(menu_button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let dark = cx
+        .debug_bounds("app-menu-theme-dark")
+        .expect("dark appearance item should render");
+    let outside = gpui::point(dark.origin.x - px(200.0), dark.origin.y + px(200.0));
+    cx.simulate_click(outside, gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let view = view.read(cx);
+        assert!(!view.is_menu_open(OpenMenu::App));
+        assert_eq!(view.theme_mode(), ThemeMode::Light);
+    });
+}
+
+#[gpui::test]
+fn switch_repositories_before_the_first_commit(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snapshot = backend
+        .load_snapshot(&backend.repositories()[0])
+        .expect("active repository fixture");
+    snapshot.branch = gittsu_core::BranchInfo::unborn("main");
+    snapshot.history = CommitHistory::Available(Arc::from([]));
+    for change in Arc::make_mut(&mut snapshot.changes) {
+        change.staged = Some(FileStatus::Added);
+        change.unstaged = None;
+    }
+    backend.insert_snapshot(snapshot);
+    let target = backend.repositories()[1].id.clone();
+    let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    cx.read(|cx| {
+        assert_eq!(
+            view.read(cx).commit_blocker(cx),
+            Some("Enter a commit summary")
+        );
+    });
+    click(cx, "toolbar-repo-selector");
+    click(cx, "repo-menu-item-1");
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).active_repo_id.as_ref(), Some(&target));
+        assert!(view.read(cx).open_menu.is_none());
+    });
+    assert_eq!(ops.calls(), Vec::<MockOperationCall>::new());
+}
+
+#[gpui::test]
+fn choosing_an_appearance_persists_the_preference(cx: &mut TestAppContext) {
+    let saved: Arc<Mutex<Vec<ThemePreference>>> = Arc::default();
+    let saved_ref = Arc::clone(&saved);
+    let services = WorkspaceServices {
+        theme_preference: ThemePreference::Dark,
+        save_theme_preference: Some(Arc::new(move |preference| {
+            saved_ref.lock().expect("lock").push(preference);
+        })),
+        ..WorkspaceServices::default()
+    };
+    let (view, _ops, cx) = workspace_with_operations(cx, MockGitBackend::standard(), services);
+    cx.read(|cx| assert_eq!(view.read(cx).theme_mode(), ThemeMode::Dark));
+
+    click(cx, "toolbar-app-menu");
+    click(cx, "app-menu-theme-system");
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.theme_preference(), ThemePreference::System);
+        // The test window reports a light system appearance.
+        assert_eq!(ws.theme_mode(), ThemeMode::Light);
+        assert_eq!(
+            ws.inputs.commit_summary.read(cx).theme_mode(),
+            ThemeMode::Light,
+            "inputs follow the theme"
+        );
+    });
+    assert_eq!(
+        saved.lock().expect("lock").as_slice(),
+        &[ThemePreference::System]
+    );
+}
+
+#[gpui::test]
+fn modal_focus_cycles_and_restores_the_originating_control(cx: &mut TestAppContext) {
+    let (view, ops, cx) =
+        workspace_with_operations(cx, MockGitBackend::standard(), WorkspaceServices::default());
+    let origin = cx.read(|cx| view.read(cx).inputs.commit_summary.focus_handle(cx));
+    for shortcut in ["ctrl-shift-n", "ctrl-shift-o", "discard"] {
+        cx.update(|window, cx| window.focus(&origin, cx));
+        if shortcut == "discard" {
+            view.update(cx, |ws, cx| ws.request_discard(None, cx));
+        } else {
+            cx.simulate_keystrokes(shortcut);
+        }
+        cx.run_until_parked();
+        cx.simulate_keystrokes("shift-tab");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(view.read(cx).confirm_focus.is_focused(window), "{shortcut}");
+        });
+        cx.simulate_keystrokes("tab escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(view.read(cx).dialog.is_none());
+            assert!(origin.is_focused(window), "{shortcut}");
+        });
+    }
+    assert_eq!(ops.calls(), vec![]);
+}
+
+#[gpui::test]
+fn status_bar_reports_fetch_activity_preserves_per_repo_and_toggles_diff_mode(
+    cx: &mut TestAppContext,
+) {
+    let backend = MockGitBackend::standard();
+    let first_id = backend.repositories()[0].id.clone();
+    let second_id = backend.repositories()[1].id.clone();
+    let (view, _ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).status_bar_message(), "Ready");
+    });
+
+    view.update(cx, |ws, cx| {
+        assert!(ws.fetch(cx));
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).status_bar_message(), "Fetched just now");
+    });
+
+    // Switching to another repository isolates its status, and switching back restores it.
+    view.update(cx, |ws, cx| ws.select_repository(second_id, cx));
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).status_bar_message(), "Ready");
+    });
+
+    view.update(cx, |ws, cx| ws.select_repository(first_id, cx));
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).status_bar_message(), "Fetched just now");
+    });
+
+    click(cx, "status-bar-diff-mode");
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).diff_view_mode(), DiffViewMode::Split);
+    });
+}
