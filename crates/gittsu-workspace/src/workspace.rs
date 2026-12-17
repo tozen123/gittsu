@@ -41,8 +41,8 @@ use crate::actions::{
     ShowHistory, ToggleDiffView, ToggleTheme,
 };
 use crate::diff_viewer::{
-    DiffRow, DiffViewMode, SplitDiffRow, SplitDiffRows, build_split_diff_rows, flatten_diff_rows,
-    format_byte_size, render_diff_row, render_split_diff_row,
+    DiffRow, DiffViewMode, SplitDiffRow, SplitDiffRows, flatten_diff_rows, format_byte_size,
+    index_split_hunks, render_diff_row, render_split_diff_row,
 };
 
 /// Blocking native folder picker callback invoked on GPUI's background executor.
@@ -109,7 +109,7 @@ pub struct WorkspaceView {
     show_error_details: bool,
     diff_view_mode: DiffViewMode,
     cached_diff_rows: crate::diff_viewer::DiffRows,
-    cached_split_diff_rows: SplitDiffRows,
+    split: loading::SplitProjection,
     cached_commit_graph: Arc<CommitGraph>,
     operation: Option<RunningOperation>,
     operation_generation: u64,
@@ -212,7 +212,7 @@ impl WorkspaceView {
             show_error_details: false,
             diff_view_mode: DiffViewMode::default(),
             cached_diff_rows: crate::diff_viewer::DiffRows::default(),
-            cached_split_diff_rows: SplitDiffRows::default(),
+            split: loading::SplitProjection::Idle,
             cached_commit_graph: Arc::new(CommitGraph::empty()),
             operation: None,
             operation_generation: 0,
@@ -504,6 +504,7 @@ impl WorkspaceView {
             return;
         }
         self.diff_view_mode = mode;
+        self.prepare_split(cx);
         cx.notify();
     }
 

@@ -1,14 +1,62 @@
 use super::*;
 
+pub(super) enum SplitProjection {
+    Idle,
+    Preparing { _task: Task<()> },
+    Ready(SplitDiffRows),
+}
+
+impl SplitProjection {
+    pub(super) const fn rows(&self) -> Option<&SplitDiffRows> {
+        match self {
+            Self::Ready(rows) => Some(rows),
+            _ => None,
+        }
+    }
+}
+
 impl WorkspaceView {
-    pub(super) fn set_cached_diff(&mut self, diff: &FileDiff) {
-        self.cached_diff_rows = flatten_diff_rows(diff);
-        self.cached_split_diff_rows = build_split_diff_rows(diff);
+    fn set_cached_diff(&mut self, diff: &FileDiff, cx: &mut Context<Self>) {
+        if !matches!(diff, FileDiff::Unified { hunks, .. } if Arc::ptr_eq(hunks,self.cached_diff_rows.hunks()))
+        {
+            self.cached_diff_rows = flatten_diff_rows(diff);
+            self.split = SplitProjection::Idle;
+        }
+        self.prepare_split(cx);
+    }
+
+    pub(super) fn prepare_split(&mut self, cx: &mut Context<Self>) {
+        if self.diff_view_mode != DiffViewMode::Split
+            || self.cached_diff_rows.is_empty()
+            || !matches!(self.split, SplitProjection::Idle)
+        {
+            return;
+        }
+        let hunks = Arc::clone(self.cached_diff_rows.hunks());
+        let source = Arc::clone(&hunks);
+        let generation = self.diff_generation;
+        let repo = self.active_repo_id.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let rows = cx
+                .background_executor()
+                .spawn(async move { index_split_hunks(hunks) })
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                if ws.diff_generation == generation
+                    && ws.active_repo_id == repo
+                    && Arc::ptr_eq(ws.cached_diff_rows.hunks(), &source)
+                {
+                    ws.split = SplitProjection::Ready(rows);
+                    cx.notify();
+                }
+            });
+        });
+        self.split = SplitProjection::Preparing { _task: task };
     }
 
     pub(super) fn clear_cached_diff_rows(&mut self) {
         self.cached_diff_rows = crate::diff_viewer::DiffRows::default();
-        self.cached_split_diff_rows = SplitDiffRows::default();
+        self.split = SplitProjection::Idle;
     }
 
     pub(super) fn clear_diff_cache(&mut self) {
@@ -155,6 +203,10 @@ impl WorkspaceView {
 
     pub(super) fn sync_selected_diff(&mut self, cx: &mut Context<Self>) {
         self.diff_error = None;
+        // Inline selections must also invalidate a pending worker for the previous tab.
+        if self.diff_loading {
+            self.clear_diff_cache();
+        }
 
         match self.state.active_tab() {
             SidebarTab::Changes => {
@@ -173,7 +225,7 @@ impl WorkspaceView {
                 if !matches!(change.diff, FileDiff::Pending) {
                     self.diff_loading = false;
                     self.loaded_file_diff = None;
-                    self.set_cached_diff(&change.diff);
+                    self.set_cached_diff(&change.diff, cx);
                     return;
                 }
 
@@ -183,7 +235,7 @@ impl WorkspaceView {
                 {
                     let diff = diff.clone();
                     self.diff_loading = false;
-                    self.set_cached_diff(&diff);
+                    self.set_cached_diff(&diff, cx);
                     return;
                 }
 
@@ -202,7 +254,7 @@ impl WorkspaceView {
                 if !matches!(commit.diff, FileDiff::Pending) {
                     self.diff_loading = false;
                     self.loaded_commit_detail = None;
-                    self.set_cached_diff(&commit.diff);
+                    self.set_cached_diff(&commit.diff, cx);
                     return;
                 }
 
@@ -211,7 +263,7 @@ impl WorkspaceView {
                 {
                     let diff = detail.diff.clone();
                     self.diff_loading = false;
-                    self.set_cached_diff(&diff);
+                    self.set_cached_diff(&diff, cx);
                     return;
                 }
 
@@ -254,7 +306,7 @@ impl WorkspaceView {
                 view.diff_loading = false;
                 match result {
                     Ok(diff) => {
-                        view.set_cached_diff(&diff);
+                        view.set_cached_diff(&diff, cx);
                         view.loaded_file_diff = Some((target_path, side, diff));
                         view.diff_error = None;
                     }
@@ -302,7 +354,7 @@ impl WorkspaceView {
                 view.diff_loading = false;
                 match result {
                     Ok(detail) => {
-                        view.set_cached_diff(&detail.diff);
+                        view.set_cached_diff(&detail.diff, cx);
                         view.loaded_commit_detail = Some(detail);
                         view.diff_error = None;
                     }

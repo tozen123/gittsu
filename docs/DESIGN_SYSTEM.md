@@ -196,3 +196,7 @@ Unified diff layout designed for long reading sessions:
 ## History sidebar
 
 Each commit row reserves a fixed-height canvas and a text column. Keep one distinct x coordinate per lane in both themes. A ring marks a merge. A wide graph scrolls horizontally with the commit text. The viewport retains its height under the overflow hint and incomplete-history notice. Reference badges show the first two labels and the remaining count. Empty, unavailable and partial history have separate presentations.
+
+### Split diff
+
+Changes and History share the mode selected in the diff header or status bar. Unified is the default. Split aligns paired changes, leaves a blank cell on the shorter side and shows context on both sides. Keep hunk actions on the same hunk in either layout. Show a preparation state until the selected split index is ready.

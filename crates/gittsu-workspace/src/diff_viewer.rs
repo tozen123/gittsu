@@ -68,6 +68,10 @@ pub struct DiffRows {
 }
 
 impl DiffRows {
+    pub(crate) const fn hunks(&self) -> &Arc<[DiffHunk]> {
+        &self.hunks
+    }
+
     /// Number of visible lines including hunk headers.
     #[must_use]
     pub const fn len(&self) -> usize {
@@ -261,136 +265,118 @@ pub enum SplitDiffRow {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SplitRowRef {
-    HunkHeader {
-        hunk_index: usize,
-    },
-    Pair {
-        hunk_index: usize,
-        left_line: Option<usize>,
-        right_line: Option<usize>,
-    },
+/// One contiguous block of context or paired edits. Empty ranges mark a header.
+struct SplitRun {
+    first: usize,
+    hunk: usize,
+    left: std::ops::Range<usize>,
+    right: std::ops::Range<usize>,
 }
 
-/// Compact virtual list index for side-by-side split diffs.
-///
-/// Stores only index pairs into the shared `Arc<[DiffHunk]>` so formatting happens
-/// exclusively for visible rows.
+/// Virtual index with one entry per hunk header or run, sharing the original text.
 #[derive(Default)]
 pub struct SplitDiffRows {
     hunks: Arc<[DiffHunk]>,
-    entries: Vec<SplitRowRef>,
+    runs: Vec<SplitRun>,
+    count: usize,
 }
 
 impl SplitDiffRows {
-    /// Number of visible split rows including hunk headers.
+    /// Visible rows including headers.
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.entries.len()
+        self.count
     }
 
-    /// Whether the split diff has no rows.
+    /// Whether there are no visible rows.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.count == 0
     }
 
-    /// Materializes a single visible [`SplitDiffRow`] by index.
+    /// Format just the requested row. A shorter side is padded with an empty cell.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<SplitDiffRow> {
-        let entry = *self.entries.get(index)?;
-        match entry {
-            SplitRowRef::HunkHeader { hunk_index } => {
-                let hunk = self.hunks.get(hunk_index)?;
-                Some(SplitDiffRow::HunkHeader {
-                    header: hunk.header.clone().into(),
-                    hunk_index,
-                })
-            }
-            SplitRowRef::Pair {
-                hunk_index,
-                left_line,
-                right_line,
-            } => {
-                let hunk = self.hunks.get(hunk_index)?;
-                let left = left_line.and_then(|ix| {
-                    let line = hunk.lines.get(ix)?;
-                    Some(SplitDiffCell {
-                        kind: line.kind,
-                        line_number: format_line_number(line.old_line),
-                        content: line.content.clone().into(),
-                    })
-                });
-                let right = right_line.and_then(|ix| {
-                    let line = hunk.lines.get(ix)?;
-                    Some(SplitDiffCell {
-                        kind: line.kind,
-                        line_number: format_line_number(line.new_line),
-                        content: line.content.clone().into(),
-                    })
-                });
-                Some(SplitDiffRow::Pair { left, right })
-            }
+        if index >= self.count {
+            return None;
         }
+        let slot = self
+            .runs
+            .partition_point(|r| r.first <= index)
+            .checked_sub(1)?;
+        let run = self.runs.get(slot)?;
+        let hunk = self.hunks.get(run.hunk)?;
+        if run.left.is_empty() && run.right.is_empty() {
+            return Some(SplitDiffRow::HunkHeader {
+                header: hunk.header.clone().into(),
+                hunk_index: run.hunk,
+            });
+        }
+        let offset = index - run.first;
+        let cell = |range: &std::ops::Range<usize>, old: bool| {
+            let line = hunk.lines.get(range.clone().nth(offset)?)?;
+            Some(SplitDiffCell {
+                kind: line.kind,
+                line_number: format_line_number(if old { line.old_line } else { line.new_line }),
+                content: line.content.clone().into(),
+            })
+        };
+        Some(SplitDiffRow::Pair {
+            left: cell(&run.left, true),
+            right: cell(&run.right, false),
+        })
     }
 }
 
-/// Projects shared unified hunks into paired side-by-side split row indices without copying line text.
+/// Index contiguous changes without copying the original line text.
 #[must_use]
 pub fn build_split_diff_rows(diff: &FileDiff) -> SplitDiffRows {
-    let FileDiff::Unified { hunks, .. } = diff else {
-        return SplitDiffRows::default();
-    };
+    match diff {
+        FileDiff::Unified { hunks, .. } => index_split_hunks(Arc::clone(hunks)),
+        _ => SplitDiffRows::default(),
+    }
+}
 
-    let mut entries = Vec::new();
-    for (hunk_index, hunk) in hunks.iter().enumerate() {
-        entries.push(SplitRowRef::HunkHeader { hunk_index });
-
-        let lines = &hunk.lines;
+pub(crate) fn index_split_hunks(hunks: Arc<[DiffHunk]>) -> SplitDiffRows {
+    let mut runs = Vec::new();
+    let mut count = 0;
+    for (hunk, data) in hunks.iter().enumerate() {
+        runs.push(SplitRun {
+            first: count,
+            hunk,
+            left: 0..0,
+            right: 0..0,
+        });
+        count += 1;
         let mut cursor = 0;
-        while cursor < lines.len() {
-            match lines[cursor].kind {
-                DiffLineKind::Context => {
-                    entries.push(SplitRowRef::Pair {
-                        hunk_index,
-                        left_line: Some(cursor),
-                        right_line: Some(cursor),
-                    });
-                    cursor += 1;
-                }
-                DiffLineKind::Removed | DiffLineKind::Added => {
-                    let rem_start = cursor;
-                    while cursor < lines.len() && lines[cursor].kind == DiffLineKind::Removed {
-                        cursor += 1;
-                    }
-                    let rem_end = cursor;
-
-                    let add_start = cursor;
-                    while cursor < lines.len() && lines[cursor].kind == DiffLineKind::Added {
-                        cursor += 1;
-                    }
-                    let add_end = cursor;
-
-                    let rem_len = rem_end - rem_start;
-                    let add_len = add_end - add_start;
-                    let pair_count = rem_len.max(add_len);
-                    for offset in 0..pair_count {
-                        entries.push(SplitRowRef::Pair {
-                            hunk_index,
-                            left_line: (offset < rem_len).then_some(rem_start + offset),
-                            right_line: (offset < add_len).then_some(add_start + offset),
-                        });
-                    }
-                }
+        let mut consume = |kind| {
+            let start = cursor;
+            while data.lines.get(cursor).is_some_and(|line| line.kind == kind) {
+                cursor += 1;
             }
+            start..cursor
+        };
+        loop {
+            let context = consume(DiffLineKind::Context);
+            let (left, right) = if context.is_empty() {
+                (consume(DiffLineKind::Removed), consume(DiffLineKind::Added))
+            } else {
+                (context.clone(), context)
+            };
+            let len = left.len().max(right.len());
+            if len == 0 {
+                break;
+            }
+            runs.push(SplitRun {
+                first: count,
+                hunk,
+                left,
+                right,
+            });
+            count += len;
         }
     }
-
-    SplitDiffRows {
-        hunks: Arc::clone(hunks),
-        entries,
-    }
+    SplitDiffRows { hunks, runs, count }
 }
 
 /// Renders a single virtualized [`SplitDiffRow`] using centralized [`Theme`] tokens.
@@ -547,6 +533,25 @@ mod tests {
             new_line,
             content: content.to_owned(),
         }
+    }
+
+    #[test]
+    fn large_insert_uses_one_run_and_a_header() {
+        let diff = FileDiff::unified(Arc::from([DiffHunk {
+            header: "insert".into(),
+            lines: vec![line(DiffLineKind::Added, None, None, ""); 200_000].into(),
+        }]));
+        let rows = build_split_diff_rows(&diff);
+        assert_eq!(rows.runs.len(), 2);
+        assert_eq!(rows.len(), 200_001);
+        assert!(matches!(
+            rows.get(200_000),
+            Some(SplitDiffRow::Pair {
+                left: None,
+                right: Some(_)
+            })
+        ));
+        assert!(rows.get(200_001).is_none());
     }
 
     #[test]

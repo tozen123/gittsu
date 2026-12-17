@@ -1409,7 +1409,7 @@ fn diff_view_mode_switches_between_unified_and_split_on_changes_and_history(
         let ws = view.read(cx);
         assert_eq!(ws.diff_view_mode(), DiffViewMode::Unified);
         assert!(!ws.cached_diff_rows.is_empty());
-        assert!(!ws.cached_split_diff_rows.is_empty());
+        assert!(matches!(ws.split, loading::SplitProjection::Idle));
     });
 
     click(cx, "file-diff-view-split");
@@ -1421,6 +1421,7 @@ fn diff_view_mode_switches_between_unified_and_split_on_changes_and_history(
     cx.run_until_parked();
     cx.read(|cx| {
         assert_eq!(view.read(cx).diff_view_mode(), DiffViewMode::Unified);
+        assert!(view.read(cx).split.rows().is_some());
     });
 
     view.update(cx, |ws, cx| ws.set_tab(SidebarTab::History, cx));
@@ -1429,7 +1430,7 @@ fn diff_view_mode_switches_between_unified_and_split_on_changes_and_history(
     cx.read(|cx| {
         let ws = view.read(cx);
         assert_eq!(ws.diff_view_mode(), DiffViewMode::Split);
-        assert!(!ws.cached_split_diff_rows.is_empty());
+        assert!(ws.split.rows().is_some_and(|rows| !rows.is_empty()));
     });
 }
 
@@ -1604,4 +1605,26 @@ fn failed_refresh_overrides_previous_activity_until_recovery(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     cx.read(|cx| assert_eq!(view.read(cx).status_bar_message(), "Refreshed just now"));
+}
+
+#[gpui::test]
+fn switching_repository_invalidates_pending_split_projection(cx: &mut TestAppContext) {
+    let backend = MockGitBackend::standard();
+    let clean = backend.repositories()[1].id.clone();
+    let (view, _, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    view.update(cx, |ws, cx| {
+        ws.set_diff_view_mode(DiffViewMode::Split, cx);
+        assert!(matches!(
+            ws.split,
+            loading::SplitProjection::Preparing { .. }
+        ));
+        ws.select_repository(clean, cx);
+    });
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert!(matches!(
+            view.read(cx).split,
+            loading::SplitProjection::Idle
+        ));
+    });
 }

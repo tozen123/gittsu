@@ -517,7 +517,7 @@ impl WorkspaceView {
                             .flatten();
                         range
                             .filter_map(|ix| {
-                                let row = this.cached_split_diff_rows.get(ix)?;
+                                let row = this.split.rows()?.get(ix)?;
                                 let element = render_split_diff_row(ix, &row, &theme);
                                 Some(match (&row, hunk_action) {
                                     (SplitDiffRow::HunkHeader { hunk_index, .. }, Some(label)) => {
@@ -579,7 +579,18 @@ impl WorkspaceView {
             FileDiff::Unified { .. } => {
                 let row_count = match self.diff_view_mode {
                     DiffViewMode::Unified => self.cached_diff_rows.len(),
-                    DiffViewMode::Split => self.cached_split_diff_rows.len(),
+                    DiffViewMode::Split => match self.split.rows() {
+                        Some(rows) => rows.len(),
+                        None if self.cached_diff_rows.is_empty() => 0,
+                        None => {
+                            return LoadingState::new(
+                                "Preparing split diff",
+                                "Pairing changed lines?",
+                                theme,
+                            )
+                            .into_any_element();
+                        }
+                    },
                 };
                 if row_count == 0 {
                     return EmptyState::new(
