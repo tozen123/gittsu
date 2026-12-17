@@ -10,6 +10,7 @@ pub mod cli;
 pub mod diff;
 pub mod history;
 mod review;
+mod watch;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -65,6 +66,14 @@ impl GixGitBackend {
 }
 
 impl GitBackend for GixGitBackend {
+    fn watch_repository(
+        &self,
+        summary: &RepositorySummary,
+        changed: gittsu_core::ChangeSignal,
+    ) -> Result<Option<gittsu_core::RepositoryWatch>, GitError> {
+        watch::subscribe(&summary.path, changed).map(Some)
+    }
+
     fn discover_repository(&self, path: &Path) -> Result<RepositorySummary, GitError> {
         let (_repo, workdir) = Self::open_worktree_repo(path)?;
         let name = workdir.file_name().map_or_else(

@@ -56,6 +56,10 @@ gittsu follows strict Rust systems engineering practices focused on correctness,
 - Hold a stable store lock across read, modify and replacement. Only a missing file initializes an empty store. Propagate all other read errors. Write and sync a temporary sibling before publishing. Schedule persistence outside render and UI callbacks.
 - Keep domain contracts free of UI and Git implementation types. Enforce the [dependency graph](ARCHITECTURE.md) for build dependencies too. A source scan supplements review of aliases, generated code and callback side effects.
 
+## Live updates
+
+Keep native watcher dependencies in the Git adapter. Never do Git reads in an OS notification callback. Bound both event storage and the number of pending UI refreshes. Record the source event time before batching. During continuous activity, use a deadline to avoid starving the view. Prefer a fresh snapshot whenever an event is ambiguous. Test idle behavior, lost notifications, overlapping work, delayed delivery and repository switches before changing scheduling.
+
 ## Definition of done
 
 For every defect add a regression that fails for the old behavior. Exercise the refused action and assert what stayed unchanged, including repository identity and bytes where relevant. Use controlled completion order or observable signals instead of guessed sleeps. Cover a successful retry with a fresh review where appropriate.

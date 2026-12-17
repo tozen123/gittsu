@@ -1,6 +1,13 @@
 //! Read-only Git backend contract for repository inspection, diffs, and commit history.
 
 use std::path::Path;
+use std::sync::Arc;
+
+/// A coalesced invalidation hint stamped when the last event arrived, before debouncing.
+pub type ChangeSignal = Arc<dyn Fn(std::time::Instant) + Send + Sync>;
+
+/// Keep this subscription alive to receive notifications. Dropping it must be nonblocking.
+pub type RepositoryWatch = Box<dyn Send>;
 
 use crate::{
     BranchSummary, CommitDetail, DiffSide, FileChange, FileDiff, GitError, RepositorySnapshot,
@@ -12,6 +19,19 @@ use crate::{
 /// Implementations must execute safely on background worker threads and must never
 /// mutate the repository's working tree, staging index, references, or configuration.
 pub trait GitBackend: Send + Sync {
+    /// Subscribes to local changes before the initial snapshot on a worker thread.
+    /// Return None for a backend without live data. Release the callback if monitoring stops.
+    ///
+    /// # Errors
+    /// Returns an error if native monitoring cannot be established.
+    fn watch_repository(
+        &self,
+        _summary: &RepositorySummary,
+        _changed: ChangeSignal,
+    ) -> Result<Option<RepositoryWatch>, GitError> {
+        Ok(None)
+    }
+
     /// Discovers and validates a Git repository containing `path`.
     ///
     /// # Errors

@@ -99,6 +99,13 @@ fn loads_pending_file_and_commit_diffs_on_demand_and_records_opened_repo(cx: &mu
             .expect("commit detail should be loaded");
         assert_eq!(detail.changed_files.len(), 1);
     });
+    view.update(cx, WorkspaceView::refresh);
+    cx.run_until_parked();
+    assert_eq!(
+        commit_calls.load(Ordering::SeqCst),
+        1,
+        "an unchanged commit should reuse its diff"
+    );
 }
 
 #[test]

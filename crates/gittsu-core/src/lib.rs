@@ -13,7 +13,7 @@ pub mod state;
 #[cfg(any(feature = "test-support", test))]
 pub mod mock;
 
-pub use backend::GitBackend;
+pub use backend::{ChangeSignal, GitBackend, RepositoryWatch};
 pub use error::GitError;
 pub use graph::{CommitGraph, GraphEdge, GraphLane, GraphRow, build_commit_graph};
 pub use model::{

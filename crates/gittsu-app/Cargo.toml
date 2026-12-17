@@ -31,6 +31,8 @@ tracing-subscriber.workspace = true
 embed-resource.workspace = true
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
 cargo_metadata.workspace = true
 
 [lints]

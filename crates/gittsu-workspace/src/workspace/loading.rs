@@ -74,6 +74,7 @@ impl WorkspaceView {
             return;
         };
 
+        let subscribe = self.live.begin_read(same_repository);
         self.request_generation = self.request_generation.wrapping_add(1);
         let generation = self.request_generation;
         let target_id = target_repo.id.clone();
@@ -99,7 +100,7 @@ impl WorkspaceView {
         );
 
         let task = cx.spawn(async move |this, cx| {
-            let result = cx
+            let (stream, result) = cx
                 .background_executor()
                 .spawn(async move {
                     let discovered = match backend.discover_repository(&target_repo.path) {
@@ -109,20 +110,33 @@ impl WorkspaceView {
                         }
                         Err(_) => target_repo.clone(),
                     };
-                    let snapshot = backend.load_snapshot(&discovered)?;
-                    let graph = previous
-                        .and_then(|(history, graph)| {
-                            std::ptr::eq(history.commits(), snapshot.history.commits())
-                                .then_some(graph)
-                        })
-                        .unwrap_or_else(|| {
-                            Arc::new(build_commit_graph(snapshot.history.commits()))
-                        });
-                    Ok((snapshot, graph))
+                    let stream = if subscribe {
+                        live::Stream::open(backend.as_ref(), &discovered)
+                    } else {
+                        None
+                    };
+                    let result = backend.load_snapshot(&discovered).map(|snapshot| {
+                        let graph = previous
+                            .and_then(|(history, graph)| {
+                                std::ptr::eq(history.commits(), snapshot.history.commits())
+                                    .then_some(graph)
+                            })
+                            .unwrap_or_else(|| {
+                                Arc::new(build_commit_graph(snapshot.history.commits()))
+                            });
+                        (snapshot, graph)
+                    });
+                    (stream, result)
                 })
                 .await;
 
             let _ = this.update(cx, |view, cx| {
+                if view.request_generation == generation
+                    && view.active_repo_id.as_ref() == Some(&target_id)
+                    && let Some(stream) = stream
+                {
+                    view.attach_stream(target_id.clone(), stream, cx);
+                }
                 view.apply_background_result(&target_id, generation, result, cx);
             });
         });
@@ -185,7 +199,14 @@ impl WorkspaceView {
                     self.record_activity(&snapshot_id, "Refreshed", cx);
                 }
                 self.show_error_details = false;
-                self.clear_diff_cache();
+                // A worktree edit cannot change the contents of the selected commit.
+                let reuse_detail = self.state.active_tab() == SidebarTab::History
+                    && self.loaded_commit_detail.as_ref().is_some_and(|detail| {
+                        self.state.selected_commit() == Some(detail.commit_id.as_str())
+                    });
+                if !reuse_detail {
+                    self.clear_diff_cache();
+                }
                 self.sync_selected_diff(cx);
             }
             Err(error) => {
@@ -199,6 +220,7 @@ impl WorkspaceView {
                 self.show_error_details = false;
             }
         }
+        self.drain_changes(cx);
         cx.notify();
     }
 

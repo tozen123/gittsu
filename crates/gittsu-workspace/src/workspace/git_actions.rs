@@ -346,6 +346,7 @@ impl WorkspaceView {
                 view.operation = None;
                 view.progress_task = None;
                 on_done(view, result, cx);
+                view.drain_changes(cx);
                 cx.notify();
             });
         }));
@@ -1101,6 +1102,7 @@ impl WorkspaceView {
             return false;
         }
         self.dismiss_dialog(cx);
+        self.drain_changes(cx);
         cx.notify();
         true
     }

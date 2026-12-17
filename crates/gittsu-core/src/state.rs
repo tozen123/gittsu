@@ -176,8 +176,10 @@ impl RepositoryState {
     /// - If a previously selected file no longer exists in `snapshot.changes`, selection is cleared.
     /// - If no file was selected and this is an initial load of a non-empty changeset (from `Idle`
     ///   or `Loading` or `Failed`), the first changed file is selected automatically for immediate diff inspection.
+    /// - The first edit after a clean snapshot also selects the newly changed file.
     /// - Commit selection follows the same preservation/invalidation rules.
     pub fn apply_snapshot(&mut self, snapshot: RepositorySnapshot) {
+        let was_clean = self.snapshot().is_some_and(|s| s.changes.is_empty());
         let was_initial_load = matches!(
             self.load_state,
             LoadState::Idle | LoadState::Loading | LoadState::Failed(_)
@@ -185,7 +187,7 @@ impl RepositoryState {
 
         self.selected_file = match self.selected_file() {
             Some(path) => snapshot.changes.iter().position(|c| c.path == path),
-            None => (was_initial_load && !snapshot.changes.is_empty()).then_some(0),
+            None => ((was_initial_load || was_clean) && !snapshot.changes.is_empty()).then_some(0),
         };
         self.counts = ChangeCounts::default();
         for change in &snapshot.changes[..] {

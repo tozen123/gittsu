@@ -69,6 +69,8 @@ Exercise GPUI controls through their actual click or keyboard paths. Inspect bou
 
 | Scenario | Must prove |
 | --- | --- |
+| Local notifications | Burst saves produce one update. Ignore untracked build output and read-only access. Exercise external add, commit, tag, rename, deletion and separate linked-worktree metadata |
+| Live scheduling | Check stale timestamps, a clean checkout receiving its first file, preserved drafts, listener replacement, dialog deferral, discard invalidation, disconnect retry and no healthy idle scans |
 | Two worktrees share a relative filename | Modal shortcuts cannot retarget discard. Switching or refreshing invalidates review. Check recorded repository IDs and zero writes |
 | Same hunk header, changed bytes or competing index writer | Staging and unstaging reject stale input. Compare the actual index, including when the last line has no newline |
 | A separate writer adds a note while clone runs | Wait for observable private clone metadata. Cancel and verify the independent note survives |
@@ -101,5 +103,7 @@ CI also builds public docs with `RUSTDOCFLAGS=-D warnings`. Independent jobs che
 ### 6. Desktop and performance checks
 
 Run `./scripts/smoke.ps1` on Windows after the release build, or request a manual CI run. The script builds an isolated profile and a disposable repository with 500 untracked files, starts the app with a timer, requires a workspace frame callback and a loaded repository frame callback, then checks the recorded recent path. The script cleans up its own temporary directory. Use `-Files 10000 -DelayMs 10000` for a larger run. A graphical desktop and working GPUI renderer are required.
+
+Run `./scripts/smoke.ps1 -LiveChanges -DelayMs 7000` to edit a new file 50 times after the initial repository opens. The check reads the app's debug snapshot counts and requires the added file to appear without a refresh action. Record the number of reads including startup. This checks the native event path. The live_refresh integration test creates two files in a real temporary checkout, clicks the second row and checks the updated diff after an external rewrite. Headless GPUI tests verify acceptance, selection and draft behavior.
 
 Manually verify high DPI, resizing, scrolling, keyboard focus indicators, first commit, cancellation and retry. With a native screen reader check announcements for labels, checked, mixed, unchecked and disabled states. Record OS and reader versions. A headless test or timed launch cannot verify those announcements or GPU output. See [performance](PERFORMANCE.md) for the release example and measurement boundaries.

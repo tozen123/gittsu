@@ -1,5 +1,6 @@
 mod changes;
 mod history;
+mod live;
 mod loading;
 mod navigation;
 mod operations;
@@ -54,6 +55,7 @@ fn make_snapshot(id: &str, name: &str, files: &[&str]) -> RepositorySnapshot {
 }
 
 struct SequencedBackend {
+    signals: Mutex<Vec<gittsu_core::ChangeSignal>>,
     responses: Mutex<Vec<Result<RepositorySnapshot, GitError>>>,
 }
 
@@ -61,11 +63,21 @@ impl SequencedBackend {
     fn new(responses: Vec<Result<RepositorySnapshot, GitError>>) -> Self {
         Self {
             responses: Mutex::new(responses),
+            signals: Mutex::default(),
         }
     }
 }
 
 impl GitBackend for SequencedBackend {
+    fn watch_repository(
+        &self,
+        _: &RepositorySummary,
+        signal: gittsu_core::ChangeSignal,
+    ) -> Result<Option<gittsu_core::RepositoryWatch>, GitError> {
+        self.signals.lock().expect("lock").push(signal);
+        Ok(Some(Box::new(())))
+    }
+
     fn discover_repository(&self, path: &Path) -> Result<RepositorySummary, GitError> {
         Err(GitError::RepositoryNotFound {
             path: path.to_path_buf(),

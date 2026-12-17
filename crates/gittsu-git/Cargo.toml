@@ -10,6 +10,7 @@ description = "Repository inspection and guarded Git CLI operations for gittsu"
 [dependencies]
 gittsu-core.workspace = true
 gix.workspace = true
+notify.workspace = true
 tracing.workspace = true
 sha2.workspace = true
 tempfile.workspace = true

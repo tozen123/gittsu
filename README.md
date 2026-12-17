@@ -24,6 +24,12 @@ GPU-rendered with GPUI, written in Rust, one small executable.</p>
 
 Fast, Lightweight, alternative for GitHub Desktop
 
+## Live local changes
+
+Open a repository and keep editing in your usual tools. The active checkout updates automatically after saves, file moves, external staging, commits and branch changes. Rapid saves share a refresh. Commit drafts and existing selections are preserved where possible. The first edit in a clean checkout opens its diff.
+
+The watcher runs locally, including in read-only mode. Remote changes appear after a fetch. On a network share or a mount that drops notifications, switch back to the window or use `Ctrl+R` to reconcile. See [how live refresh works](docs/GIT_BACKEND.md#live-local-changes).
+
 ## Known Limitations
 
 - History shows up to 200 recent commits; inline commit previews cover up to 50 files (capped at 8 MiB / 200,000 lines aggregate, 1 MiB per single file side).

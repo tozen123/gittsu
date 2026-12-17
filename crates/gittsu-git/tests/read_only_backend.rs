@@ -660,3 +660,115 @@ fn damaged_ref_is_reported_without_hiding_valid_history() -> Result<(), GitError
     assert!(matches!(partial.history, CommitHistory::Partial { .. }));
     Ok(())
 }
+
+#[test]
+fn live_watch_coalesces_saves_and_tracks_external_index_and_refs() -> Result<(), GitError> {
+    use std::sync::{Arc, mpsc};
+    use std::time::{Duration, Instant};
+    let repo = TempRepo::init();
+    repo.write_file("tracked", "initial\n");
+    repo.write_file(".gitignore", "*.generated\n/target/\n");
+    repo.commit_all("start");
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(repo.path())?;
+    let (send, rx) = mpsc::channel();
+    let watch = backend
+        .watch_repository(
+            &summary,
+            Arc::new(move |at| {
+                let _ = send.send(at);
+            }),
+        )?
+        .expect("native watch");
+    let receive = || {
+        rx.recv_timeout(Duration::from_secs(6))
+            .expect("notification");
+    };
+    let quiet = || {
+        assert_eq!(
+            rx.recv_timeout(Duration::from_millis(450)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+    };
+    repo.write_file("build.generated", "ignored\n");
+    repo.write_file("target/cache/temp", "ignored build\n");
+    backend.load_snapshot(&summary)?;
+    quiet();
+    let start = Instant::now();
+    let mut last_write = start;
+    for n in 0..50 {
+        last_write = Instant::now();
+        repo.write_file("tracked", &format!("edit {n}\n"));
+    }
+    // Slow disks can span several quiet windows or the 900 ms progress deadline.
+    // Require one signal for a short burst and eventual coverage of the final save.
+    let elapsed = start.elapsed();
+    let mut signals = 1;
+    while rx
+        .recv_timeout(Duration::from_secs(6))
+        .expect("save notification")
+        < last_write
+    {
+        signals += 1;
+    }
+    assert!(signals <= 1 + elapsed.as_millis() / 150);
+    println!(
+        "50 saves in {elapsed:?}, {signals} signals by {:?}",
+        start.elapsed()
+    );
+    assert!(backend.load_snapshot(&summary)?.changes[0].has_unstaged());
+    quiet();
+    repo.git(&["add", "tracked"]);
+    receive();
+    let staged = backend.load_snapshot(&summary)?;
+    assert!(staged.changes[0].has_staged());
+    assert!(!staged.changes[0].has_unstaged());
+    repo.git(&["commit", "-m", "external"]);
+    receive();
+    assert_eq!(backend.load_snapshot(&summary)?.history.commits().len(), 2);
+    repo.git(&["tag", "external-tag"]);
+    receive();
+    repo.write_file("new", "new");
+    receive();
+    fs::rename(repo.path().join("new"), repo.path().join("renamed")).expect("rename");
+    receive();
+    fs::remove_file(repo.path().join("renamed")).expect("delete");
+    receive();
+    drop(watch);
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    Ok(())
+}
+
+#[test]
+fn live_watch_observes_linked_worktree_index_and_common_refs() -> Result<(), GitError> {
+    use std::sync::{Arc, mpsc};
+    let repo = TempRepo::init();
+    repo.write_file("tracked", "initial\n");
+    repo.commit_all("start");
+    let other = TempDir::new().expect("linked checkout");
+    let linked = other.path().to_str().expect("fixture path");
+    repo.git(&["worktree", "add", "-b", "topic", linked]);
+    fs::write(other.path().join("tracked"), "edit\n").expect("worktree change");
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(other.path())?;
+    let (send, rx) = mpsc::channel();
+    let _lease = backend
+        .watch_repository(
+            &summary,
+            Arc::new(move |_| {
+                let _ = send.send(());
+            }),
+        )?
+        .expect("native watch");
+    repo.git(&["-C", linked, "add", "tracked"]);
+    rx.recv_timeout(std::time::Duration::from_secs(6))
+        .expect("linked index");
+    assert!(backend.load_snapshot(&summary)?.changes[0].has_staged());
+    repo.git(&["tag", "shared-tag"]);
+    rx.recv_timeout(std::time::Duration::from_secs(6))
+        .expect("shared ref");
+    Ok(())
+}

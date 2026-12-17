@@ -50,6 +50,14 @@ The composition root constructs `Arc<dyn GitBackend>` for reads and an optional 
 4. Apply the accepted result and recompute selected indices and counts together. Schedule recent-path persistence only after a successful open. A refresh may retain the old view for browsing while it runs. Block writes until authoritative state returns.
 5. Represent failure explicitly. An unavailable history or upstream has its own state. A repository load error must never produce a clean working tree. Retain only the latest successful history cache entry keyed by worktree, full HEAD ID, symbolic HEAD name and ref fingerprint.
 
+## Live refresh ownership
+
+- `gittsu-core` defines the optional `GitBackend::watch_repository` contract. A timestamped `ChangeSignal` is a hint to read. It cannot authorize a write or directly modify an accepted snapshot.
+- `gittsu-git/src/watch.rs` owns native subscriptions, bounded event batching, Git exclusions and teardown. Register on the load worker after discovering the root and before reading the first snapshot. Dropping the handle only requests shutdown. Native cleanup stays on the worker.
+- `workspace/live.rs` owns the active listener and a single pending refresh. It compares repository identity and subscription generation separately from snapshot generation. An event observed before the latest read started is already covered even when the debounce delay delivers it later.
+- `workspace/loading.rs` shares one path for automatic, post-operation and manual reads. A busy read or write keeps at most one follow-up. Switching repositories drops the old listener. Preserve the selected immutable commit detail on refresh, but reload working-file content even when the filename and status match.
+- Automatic updates invalidate discard confirmations and wait for branch and clone dialogs to close. They do not impersonate manual refresh activity. See [watcher constraints](GIT_BACKEND.md#live-local-changes).
+
 ## Write lifecycle
 
 | Phase | Required invariant | Regression to exercise |

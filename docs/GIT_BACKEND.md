@@ -6,7 +6,7 @@
 
 | Interface | Methods | Owner |
 | --- | --- | --- |
-| `GitBackend` | `discover_repository`, `load_snapshot`, `load_file_diff`, `load_commit_detail`, `load_branches` | `GixGitBackend` |
+| `GitBackend` | `discover_repository`, `watch_repository`, `load_snapshot`, `load_file_diff`, `load_commit_detail`, `load_branches` | `GixGitBackend` |
 | `GitOperations` | `stage_paths`, `unstage_paths`, `apply_hunk`, `review_discard`, `discard_changes`, `commit`, `create_branch`, `switch_branch`, `fetch`, `pull`, `push`, `clone_repository` | `CliGitOperations` |
 
 The snapshot includes recent history. Each read opens a worker-local `gix::Repository`. Only immutable results and a mutex-protected single-entry history cache are shared. The cache key includes the worktree root, full HEAD object ID, symbolic HEAD name and sorted branch, remote and tag targets. A failed ref scan bypasses the cache and reports incomplete labels alongside usable history. Failures remain retryable. An external change to history behind an unchanged tip, such as deepening a shallow clone, may require reopening the app.
@@ -19,6 +19,16 @@ The snapshot includes recent history. Each read opens a worker-local `gix::Repos
 - Cap each blob or converted file side at 1 MiB. The converter reader takes at most the limit plus one byte. Binary and oversized inputs produce explicit placeholders.
 - Walk from HEAD through every parent, preferring newer commits. Use local branches, remote branches and tags as labels. Starting at a single tip keeps every sampled commit connected to HEAD, even with many old local branches. Sample up to 200 summaries and probe one more entry before reporting truncation. Order children before parents, visiting ready merge sides before resuming the first parent. Inspect a merge against its first parent. Return all changed paths but preview only the first 50 files with aggregate input budgets of 8 MiB and 200,000 lines. Include an omission message when the preview is cut short.
 - Read upstream tracking offline. Count commits separately in both directions with a 10,000-commit threshold. `Tracking::Unknown` covers unresolved refs and traversal failures. `Tracking::Capped` marks an exceeded threshold. Avoid presenting either case as an exact count.
+
+## Live local changes
+
+The [GitHub Desktop app store](https://github.com/desktop/desktop/blob/development/app/src/lib/stores/app-store.ts) describes refreshing the selected repository on focus. Git's [filesystem monitor](https://git-scm.com/docs/git-fsmonitor--daemon) uses native notifications to track changes and reduce repeated scans. gittsu listens directly through [notify](https://docs.rs/notify/9.0.0/notify/) and leaves the user's Git configuration unchanged. No additional Git daemon, remote fetch or periodic status scan is required for a healthy local subscription.
+
+Watch the worktree recursively, adding the Git directory and common directory when outside an already watched root. This covers a linked checkout's private index and shared refs. Disable symlink following and request change events only. Drop object-store writes, reflogs, temporary Git locks and commit-message scratch data. Do not ignore arbitrary working files by extension or directory name.
+
+A worker waits for 150 ms of quiet, with a 900 ms deadline from the first event during continuous activity. It deduplicates up to 256 paths and uses Git's index and ignore rules to skip bursts of ignored, untracked files. Known tracked paths, Git metadata, ambiguity, overflow and rescan notifications request a new snapshot. [Windows documents that buffer overflow can invalidate the event list](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-readdirectorychangesw). A one-slot channel carries only the latest timestamp across the UI boundary. Large batches trade an extra read for bounded memory.
+
+If registration fails or the stream closes, retry with a refresh after 15 seconds. On window activation, reconcile when the last read started at least two seconds ago and no dialog is active. Network and virtual filesystems can silently omit notifications even after successful registration. Manual refresh remains available. External changes on a server require fetching the remote.
 
 ## Write policy
 

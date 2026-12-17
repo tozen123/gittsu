@@ -37,6 +37,10 @@ The hamburger button opens a right-aligned popover that holds app-level settings
 
 Any open menu closes on `Escape`, on choosing an item, or on a click anywhere outside it (a transparent backdrop under the popover).
 
+## Live refresh behavior
+
+A live update uses the existing refresh state. Keep the previous list visible while loading and preserve the draft, tab and valid selection. If a clean repository receives its first edit, show that file automatically. Keep manual refresh available. Avoid a toast or a new activity entry for each save. Invalidate stale discard reviews and preserve input in open clone and branch dialogs.
+
 ## Staging, Commit Panel, and Feedback
 
 - **Changes list:** each row has a `Checkbox` (checked = fully staged, indeterminate = partially staged); the list header has a tri-state "all files" checkbox and a `Discard all…` action. Clicking the checkbox never changes the selected file.

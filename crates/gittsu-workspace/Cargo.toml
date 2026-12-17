@@ -11,6 +11,7 @@ description = "Application-level GPUI views, entities, and background task orche
 gittsu-core.workspace = true
 gittsu-ui.workspace = true
 gpui.workspace = true
+async-channel.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

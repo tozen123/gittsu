@@ -3,6 +3,7 @@
 mod changes;
 mod git_actions;
 mod history;
+mod live;
 mod loading;
 mod main_pane;
 mod overlays;
@@ -98,6 +99,7 @@ pub struct WorkspaceView {
     system_appearance: ThemeMode,
     request_generation: u64,
     active_load_task: Option<Task<()>>,
+    live: live::LiveRefresh,
     diff_generation: u64,
     active_diff_task: Option<Task<()>>,
     loaded_file_diff: Option<(PathBuf, DiffSide, FileDiff)>,
@@ -179,7 +181,8 @@ impl WorkspaceView {
             .with_font_family(font_family);
 
         let inputs = WorkspaceInputs::new(&theme, cx);
-        let subscriptions = inputs.subscribe(window, cx);
+        let mut subscriptions = inputs.subscribe(window, cx);
+        subscriptions.push(cx.observe_window_activation(window, Self::on_live_activation));
 
         let initial_id = repositories.first().map(|repo| repo.id.clone());
         let mut view = Self {
@@ -202,6 +205,7 @@ impl WorkspaceView {
             system_appearance,
             request_generation: 0,
             active_load_task: None,
+            live: live::LiveRefresh::default(),
             diff_generation: 0,
             active_diff_task: None,
             loaded_file_diff: None,

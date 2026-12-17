@@ -54,7 +54,7 @@ jobs:
       - name: Run isolated native smoke on a requested Windows launch
         if: github.event_name == 'workflow_dispatch'
         shell: pwsh
-        run: ./scripts/smoke.ps1
+        run: ./scripts/smoke.ps1 -LiveChanges -DelayMs 7000
 
   windows-msrv:
     name: Windows workspace on Rust 1.95

@@ -46,7 +46,7 @@ fn enforces_strict_workspace_dependency_boundaries() {
 
     let allowed: [(&str, &[&str]); 6] = [
         ("gittsu-core", &[]),
-        ("gittsu-git", &["gittsu-core", "gix"]),
+        ("gittsu-git", &["gittsu-core", "gix", "notify"]),
         ("gittsu-platform", &[]),
         ("gittsu-ui", &["gpui"]),
         ("gittsu-workspace", &["gittsu-core", "gittsu-ui", "gpui"]),
@@ -72,7 +72,7 @@ fn enforces_strict_workspace_dependency_boundaries() {
         for dep in deps.get(name).expect("missing workspace crate") {
             if deps.contains_key(dep)
                 || dep.starts_with("gittsu-")
-                || matches!(dep.as_str(), "gix" | "gpui" | "gpui_platform")
+                || matches!(dep.as_str(), "gix" | "gpui" | "gpui_platform" | "notify")
             {
                 assert!(
                     approved.contains(&dep.as_str()),
@@ -211,6 +211,7 @@ fn presentation_modules_delegate_loading_and_projection() {
             ".background_executor(",
             ".spawn(",
             ".backend.",
+            ".watch_repository(",
             "std::fs::",
         ] {
             assert!(
