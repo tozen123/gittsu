@@ -14,21 +14,15 @@ GPU-rendered with GPUI, written in Rust, one small executable.</p>
 
 <table align="center">
   <tr>
-    <td align="center" width="33%"><h3>13.5 MiB</h3>single native Windows exe</td>
-    <td align="center" width="33%"><h3>248 ms</h3>first workspace frame<br><sub>measured on 500-file repo</sub></td>
-    <td align="center" width="33%"><h3>~76 MiB</h3>working set at idle<br><sub>500–10,000 untracked files</sub></td>
+    <td align="center" width="33%"><h3>13.94 MiB</h3>Windows release executable</td>
+    <td align="center" width="33%"><h3>553 ms</h3>median time to load repository data<br><sub>500 untracked files</sub></td>
+    <td align="center" width="33%"><h3>71–74 MiB</h3>sampled working set<br><sub>500 and 10,000 untracked files</sub></td>
   </tr>
 </table>
 
 ## Why gittsu
 
 Fast, Lightweight, alternative for GitHub Desktop
-
-## Live local changes
-
-Open a repository and keep editing in your usual tools. The active checkout updates automatically after saves, file moves, external staging, commits and branch changes. Rapid saves share a refresh. Commit drafts and existing selections are preserved where possible. The first edit in a clean checkout opens its diff.
-
-The watcher runs locally, including in read-only mode. Remote changes appear after a fetch. On a network share or a mount that drops notifications, switch back to the window or use `Ctrl+R` to reconcile. See [how live refresh works](docs/GIT_BACKEND.md#live-local-changes).
 
 ## Known Limitations
 
@@ -43,15 +37,7 @@ gittsu does not collect, store, or transmit telemetry or analytics. Local prefer
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Coding Standards](docs/CODING_STANDARDS.md)
-- [Testing Strategy](docs/TESTING_STRATEGY.md)
-- [UX Principles](docs/UX_PRINCIPLES.md)
-- [Design System](docs/DESIGN_SYSTEM.md)
-- [Performance](docs/PERFORMANCE.md)
-- [Git Backend](docs/GIT_BACKEND.md)
-- [Contributing](CONTRIBUTING.md)
-- [AI Engineering Rules](AGENTS.md)
+[Browse the documentation](docs/)
 
 ## Acknowledgements
 
