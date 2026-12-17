@@ -1410,3 +1410,44 @@ fn diff_view_mode_switches_between_unified_and_split_on_changes_and_history(
         assert!(!ws.cached_split_diff_rows.is_empty());
     });
 }
+
+#[gpui::test]
+fn status_bar_reports_fetch_activity_preserves_per_repo_and_toggles_diff_mode(
+    cx: &mut TestAppContext,
+) {
+    let backend = MockGitBackend::standard();
+    let first_id = backend.repositories()[0].id.clone();
+    let second_id = backend.repositories()[1].id.clone();
+    let (view, _ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).status_bar_message(), "Ready");
+    });
+
+    view.update(cx, |ws, cx| {
+        assert!(ws.fetch(cx));
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).status_bar_message(), "Fetched just now");
+    });
+
+    // Switching to another repository isolates its status, and switching back restores it.
+    view.update(cx, |ws, cx| ws.select_repository(second_id, cx));
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).status_bar_message(), "Ready");
+    });
+
+    view.update(cx, |ws, cx| ws.select_repository(first_id, cx));
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).status_bar_message(), "Fetched just now");
+    });
+
+    click(cx, "status-bar-diff-mode");
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).diff_view_mode(), DiffViewMode::Split);
+    });
+}

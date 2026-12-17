@@ -387,16 +387,25 @@ impl WorkspaceView {
     fn finish_repository_operation(
         &mut self,
         repo_id: &RepositoryId,
+        kind: OperationKind,
         result: Result<(), GitError>,
         success: Option<NoticeState>,
         cx: &mut Context<Self>,
     ) {
         let notice = match result {
-            Ok(()) => success,
+            Ok(()) => {
+                self.record_activity(
+                    repo_id,
+                    super::status_bar::activity_verb_for_operation(kind),
+                    cx,
+                );
+                success
+            }
             Err(error) => Some(NoticeState::from_error(&error)),
         };
         if self.active_repo_id.as_ref() == Some(repo_id) {
             self.notice = notice;
+            self.manual_refresh_generation = None;
             self.load_active_repository(true, cx);
         } else if let Some(notice) = notice {
             self.sessions.notices.insert(repo_id.clone(), notice);
@@ -429,7 +438,9 @@ impl WorkspaceView {
             kind,
             label,
             move |ops, ctx| work(ops, &summary, ctx),
-            move |view, result, cx| view.finish_repository_operation(&repo_id, result, success, cx),
+            move |view, result, cx| {
+                view.finish_repository_operation(&repo_id, kind, result, success, cx);
+            },
             cx,
         )
     }
@@ -777,7 +788,13 @@ impl WorkspaceView {
                         NoticeState::success(format!("Committed {} to {branch}", outcome.short_id))
                     }
                 });
-                view.finish_repository_operation(&repo_id, result.map(drop), success, cx);
+                view.finish_repository_operation(
+                    &repo_id,
+                    OperationKind::Commit,
+                    result.map(drop),
+                    success,
+                    cx,
+                );
             },
             cx,
         )

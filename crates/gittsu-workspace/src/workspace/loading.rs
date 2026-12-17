@@ -115,13 +115,21 @@ impl WorkspaceView {
                     let path = snapshot.summary.path.clone();
                     self.persist(move || record(&path), cx);
                 }
+                let snapshot_id = snapshot.summary.id.clone();
                 self.state.apply_snapshot(snapshot);
+                if self.manual_refresh_generation == Some(generation) {
+                    self.manual_refresh_generation = None;
+                    self.record_activity(&snapshot_id, "Refreshed", cx);
+                }
                 self.show_error_details = false;
                 self.clear_diff_cache();
                 self.sync_selected_diff(cx);
             }
             Err(error) => {
                 tracing::warn!("repository load failed");
+                if self.manual_refresh_generation == Some(generation) {
+                    self.manual_refresh_generation = None;
+                }
                 self.state.apply_failure(error);
                 self.clear_diff_cache();
                 self.show_error_details = false;

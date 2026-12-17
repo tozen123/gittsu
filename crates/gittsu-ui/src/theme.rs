@@ -286,6 +286,8 @@ pub struct ControlMetrics;
 impl ControlMetrics {
     /// Height of the top application toolbar (two-line repository/branch/sync sections).
     pub const TOOLBAR_HEIGHT: f32 = 52.0;
+    /// Height of the compact bottom status bar.
+    pub const STATUS_BAR_HEIGHT: f32 = 24.0;
     /// Width of the branch and sync sections in the toolbar.
     pub const TOOLBAR_SECTION_WIDTH: f32 = 240.0;
     /// Default width of the left Changes/History sidebar (the user can drag to resize).

@@ -5,6 +5,7 @@ mod loading;
 mod main_pane;
 mod overlays;
 mod sidebar;
+mod status_bar;
 mod toolbar;
 
 mod session;
@@ -111,6 +112,9 @@ pub struct WorkspaceView {
     operation_generation: u64,
     operation_task: Option<Task<()>>,
     progress_task: Option<Task<()>>,
+    last_activity: Option<status_bar::StatusActivity>,
+    status_tick_task: Option<Task<()>>,
+    manual_refresh_generation: Option<u64>,
     notice: Option<NoticeState>,
     dialog: Option<DialogState>,
     branches: BranchListState,
@@ -210,6 +214,9 @@ impl WorkspaceView {
             operation_generation: 0,
             operation_task: None,
             progress_task: None,
+            last_activity: None,
+            status_tick_task: None,
+            manual_refresh_generation: None,
             notice: None,
             dialog: None,
             branches: BranchListState::Idle,
@@ -471,6 +478,7 @@ impl WorkspaceView {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.active_repo_id.is_some() {
             self.load_active_repository(true, cx);
+            self.manual_refresh_generation = Some(self.request_generation);
         }
     }
 
@@ -639,6 +647,7 @@ impl Render for WorkspaceView {
                             .child(self.render_main_pane(cx)),
                     ),
             )
+            .child(self.render_status_bar(cx))
             .child(self.render_sidebar_resize_handle(cx))
             .when_some(self.open_menu, |this, menu| {
                 this.child(Self::render_menu_backdrop(cx))

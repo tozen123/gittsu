@@ -1,4 +1,5 @@
 //! Own repository-scoped drafts and feedback across repository switches.
+use super::status_bar::StatusActivity;
 use super::{BranchListState, DialogState, NoticeState, WorkspaceView};
 use gittsu_core::{CommitMessage, RepositoryId};
 use gpui::{App, Context, Focusable, Window};
@@ -8,6 +9,7 @@ use std::collections::HashMap;
 pub(super) struct Sessions {
     drafts: HashMap<RepositoryId, (CommitMessage, (u64, u64))>,
     pub(super) notices: HashMap<RepositoryId, NoticeState>,
+    pub(super) activities: HashMap<RepositoryId, StatusActivity>,
 }
 
 impl WorkspaceView {
@@ -65,7 +67,10 @@ impl WorkspaceView {
                 .drafts
                 .insert(old.clone(), (message, self.draft_revision(cx)));
             if let Some(notice) = self.notice.take() {
-                self.sessions.notices.insert(old, notice);
+                self.sessions.notices.insert(old.clone(), notice);
+            }
+            if let Some(activity) = self.last_activity.take() {
+                self.sessions.activities.insert(old, activity);
             }
         }
         let draft = self
@@ -76,6 +81,10 @@ impl WorkspaceView {
             .unwrap_or_default();
         self.set_draft(draft, cx);
         self.notice = self.sessions.notices.remove(&id);
+        self.last_activity = self.sessions.activities.remove(&id);
+        if self.last_activity.is_some() {
+            self.ensure_status_tick(cx);
+        }
         self.active_repo_id = Some(id);
     }
 
