@@ -35,9 +35,12 @@ use self::git_actions::{
 use crate::actions::{
     ClearSelection, CloneRepository, CommitChanges, FocusNextControl, FocusPreviousControl,
     NewBranch, OpenRepository, RefreshRepository, SelectNextItem, SelectPreviousItem, ShowChanges,
-    ShowHistory, ToggleTheme,
+    ShowHistory, ToggleDiffView, ToggleTheme,
 };
-use crate::diff_viewer::{DiffRow, flatten_diff_rows, format_byte_size, render_diff_row};
+use crate::diff_viewer::{
+    DiffRow, DiffViewMode, SplitDiffRow, SplitDiffRows, build_split_diff_rows, flatten_diff_rows,
+    format_byte_size, render_diff_row, render_split_diff_row,
+};
 
 /// Blocking native folder picker callback invoked on GPUI's background executor.
 pub type FolderPickerFn = Arc<dyn Fn(Option<&Path>) -> Option<PathBuf> + Send + Sync>;
@@ -101,7 +104,9 @@ pub struct WorkspaceView {
     sidebar_width: f32,
     sidebar_resizing: bool,
     show_error_details: bool,
+    diff_view_mode: DiffViewMode,
     cached_diff_rows: crate::diff_viewer::DiffRows,
+    cached_split_diff_rows: SplitDiffRows,
     operation: Option<RunningOperation>,
     operation_generation: u64,
     operation_task: Option<Task<()>>,
@@ -198,7 +203,9 @@ impl WorkspaceView {
             sidebar_width: ControlMetrics::SIDEBAR_WIDTH,
             sidebar_resizing: false,
             show_error_details: false,
+            diff_view_mode: DiffViewMode::default(),
             cached_diff_rows: crate::diff_viewer::DiffRows::default(),
+            cached_split_diff_rows: SplitDiffRows::default(),
             operation: None,
             operation_generation: 0,
             operation_task: None,
@@ -467,6 +474,26 @@ impl WorkspaceView {
         }
     }
 
+    /// Returns the currently active [`DiffViewMode`] (`Unified` or `Split`).
+    #[must_use]
+    pub const fn diff_view_mode(&self) -> DiffViewMode {
+        self.diff_view_mode
+    }
+
+    /// Switches the diff presentation layout (`Unified` or `Split`).
+    pub fn set_diff_view_mode(&mut self, mode: DiffViewMode, cx: &mut Context<Self>) {
+        if self.diff_view_mode == mode {
+            return;
+        }
+        self.diff_view_mode = mode;
+        cx.notify();
+    }
+
+    /// Toggles between unified and split diff views.
+    pub fn toggle_diff_view_mode(&mut self, cx: &mut Context<Self>) {
+        self.set_diff_view_mode(self.diff_view_mode.toggled(), cx);
+    }
+
     /// Switches the active sidebar tab (`Changes` or `History`) and updates the diff projection.
     pub fn set_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
         if self.state.active_tab() == tab {
@@ -566,6 +593,9 @@ impl Render for WorkspaceView {
                 }))
                 .on_action(cx.listener(|this, _: &ToggleTheme, _, cx| {
                     this.toggle_theme(cx);
+                }))
+                .on_action(cx.listener(|this, _: &ToggleDiffView, _, cx| {
+                    this.toggle_diff_view_mode(cx);
                 }))
                 .on_action(cx.listener(|this, _: &OpenRepository, _, cx| {
                     this.open_repository_dialog(cx);

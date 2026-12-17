@@ -23,6 +23,8 @@ actions!(
         FocusPreviousControl,
         /// Toggle between the warm dark and warm light themes.
         ToggleTheme,
+        /// Toggle between unified and split diff presentation modes.
+        ToggleDiffView,
         /// Open a local Git repository via the native folder picker.
         OpenRepository,
         /// Commit the staged changes with the entered message.
@@ -44,9 +46,11 @@ pub fn default_keybindings() -> Vec<KeyBinding> {
     let (changes_key, history_key, refresh_key, theme_key, open_key) =
         ("ctrl-1", "ctrl-2", "ctrl-r", "ctrl-shift-t", "ctrl-o");
     #[cfg(target_os = "macos")]
-    let (commit_key, branch_key, clone_key) = ("cmd-enter", "cmd-shift-n", "cmd-shift-o");
+    let (commit_key, branch_key, clone_key, diff_view_key) =
+        ("cmd-enter", "cmd-shift-n", "cmd-shift-o", "cmd-shift-d");
     #[cfg(not(target_os = "macos"))]
-    let (commit_key, branch_key, clone_key) = ("ctrl-enter", "ctrl-shift-n", "ctrl-shift-o");
+    let (commit_key, branch_key, clone_key, diff_view_key) =
+        ("ctrl-enter", "ctrl-shift-n", "ctrl-shift-o", "ctrl-shift-d");
 
     vec![
         KeyBinding::new(changes_key, ShowChanges, Some("Workspace")),
@@ -58,6 +62,7 @@ pub fn default_keybindings() -> Vec<KeyBinding> {
         KeyBinding::new("tab", FocusNextControl, Some("Workspace")),
         KeyBinding::new("shift-tab", FocusPreviousControl, Some("Workspace")),
         KeyBinding::new(theme_key, ToggleTheme, Some("Workspace")),
+        KeyBinding::new(diff_view_key, ToggleDiffView, Some("Workspace")),
         KeyBinding::new(open_key, OpenRepository, Some("Workspace")),
         KeyBinding::new(commit_key, CommitChanges, Some("Workspace")),
         KeyBinding::new(branch_key, NewBranch, Some("Workspace")),

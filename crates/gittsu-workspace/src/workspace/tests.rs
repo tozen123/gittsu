@@ -1375,3 +1375,38 @@ fn mismatched_snapshot_never_becomes_a_command_target(cx: &mut TestAppContext) {
     });
     assert_eq!(ops.calls(), vec![]);
 }
+
+#[gpui::test]
+fn diff_view_mode_switches_between_unified_and_split_on_changes_and_history(
+    cx: &mut TestAppContext,
+) {
+    let (view, _ops, cx) =
+        workspace_with_operations(cx, MockGitBackend::standard(), WorkspaceServices::default());
+
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.diff_view_mode(), DiffViewMode::Unified);
+        assert!(!ws.cached_diff_rows.is_empty());
+        assert!(!ws.cached_split_diff_rows.is_empty());
+    });
+
+    click(cx, "file-diff-view-split");
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).diff_view_mode(), DiffViewMode::Split);
+    });
+
+    cx.dispatch_action(ToggleDiffView);
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(view.read(cx).diff_view_mode(), DiffViewMode::Unified);
+    });
+
+    view.update(cx, |ws, cx| ws.set_tab(SidebarTab::History, cx));
+    cx.run_until_parked();
+    click(cx, "commit-diff-view-split");
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.diff_view_mode(), DiffViewMode::Split);
+        assert!(!ws.cached_split_diff_rows.is_empty());
+    });
+}

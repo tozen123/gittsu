@@ -1,6 +1,16 @@
 use super::*;
 
 impl WorkspaceView {
+    pub(super) fn set_cached_diff(&mut self, diff: &FileDiff) {
+        self.cached_diff_rows = flatten_diff_rows(diff);
+        self.cached_split_diff_rows = build_split_diff_rows(diff);
+    }
+
+    pub(super) fn clear_cached_diff_rows(&mut self) {
+        self.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+        self.cached_split_diff_rows = SplitDiffRows::default();
+    }
+
     pub(super) fn clear_diff_cache(&mut self) {
         self.diff_generation = self.diff_generation.wrapping_add(1);
         self.active_diff_task = None;
@@ -8,7 +18,7 @@ impl WorkspaceView {
         self.loaded_commit_detail = None;
         self.diff_loading = false;
         self.diff_error = None;
-        self.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+        self.clear_cached_diff_rows();
     }
 
     pub(super) fn load_active_repository(&mut self, same_repository: bool, cx: &mut Context<Self>) {
@@ -140,7 +150,7 @@ impl WorkspaceView {
                 if !matches!(change.diff, FileDiff::Pending) {
                     self.diff_loading = false;
                     self.loaded_file_diff = None;
-                    self.cached_diff_rows = flatten_diff_rows(&change.diff);
+                    self.set_cached_diff(&change.diff);
                     return;
                 }
 
@@ -148,8 +158,9 @@ impl WorkspaceView {
                     && loaded_path.as_path() == change.path.as_path()
                     && *side == self.diff_side
                 {
+                    let diff = diff.clone();
                     self.diff_loading = false;
-                    self.cached_diff_rows = flatten_diff_rows(diff);
+                    self.set_cached_diff(&diff);
                     return;
                 }
 
@@ -168,15 +179,16 @@ impl WorkspaceView {
                 if !matches!(commit.diff, FileDiff::Pending) {
                     self.diff_loading = false;
                     self.loaded_commit_detail = None;
-                    self.cached_diff_rows = flatten_diff_rows(&commit.diff);
+                    self.set_cached_diff(&commit.diff);
                     return;
                 }
 
                 if let Some(detail) = &self.loaded_commit_detail
                     && detail.commit_id == commit.id
                 {
+                    let diff = detail.diff.clone();
                     self.diff_loading = false;
-                    self.cached_diff_rows = flatten_diff_rows(&detail.diff);
+                    self.set_cached_diff(&diff);
                     return;
                 }
 
@@ -200,7 +212,7 @@ impl WorkspaceView {
 
         self.diff_loading = true;
         self.loaded_file_diff = None;
-        self.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+        self.clear_cached_diff_rows();
 
         let task = cx.spawn(async move |this, cx| {
             let result = cx
@@ -219,12 +231,12 @@ impl WorkspaceView {
                 view.diff_loading = false;
                 match result {
                     Ok(diff) => {
-                        view.cached_diff_rows = flatten_diff_rows(&diff);
+                        view.set_cached_diff(&diff);
                         view.loaded_file_diff = Some((target_path, side, diff));
                         view.diff_error = None;
                     }
                     Err(err) => {
-                        view.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+                        view.clear_cached_diff_rows();
                         view.diff_error = Some(err);
                     }
                 }
@@ -249,7 +261,7 @@ impl WorkspaceView {
 
         self.diff_loading = true;
         self.loaded_commit_detail = None;
-        self.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+        self.clear_cached_diff_rows();
 
         let task = cx.spawn(async move |this, cx| {
             let result = cx
@@ -267,12 +279,12 @@ impl WorkspaceView {
                 view.diff_loading = false;
                 match result {
                     Ok(detail) => {
-                        view.cached_diff_rows = flatten_diff_rows(&detail.diff);
+                        view.set_cached_diff(&detail.diff);
                         view.loaded_commit_detail = Some(detail);
                         view.diff_error = None;
                     }
                     Err(err) => {
-                        view.cached_diff_rows = crate::diff_viewer::DiffRows::default();
+                        view.clear_cached_diff_rows();
                         view.diff_error = Some(err);
                     }
                 }

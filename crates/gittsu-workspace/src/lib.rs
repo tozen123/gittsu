@@ -11,8 +11,9 @@ pub mod workspace;
 pub use actions::{
     ClearSelection, CloneRepository, CommitChanges, FocusNextControl, FocusPreviousControl,
     NewBranch, OpenRepository, RefreshRepository, SelectNextItem, SelectPreviousItem, ShowChanges,
-    ShowHistory, ToggleTheme, default_keybindings,
+    ShowHistory, ToggleDiffView, ToggleTheme, default_keybindings,
 };
+pub use diff_viewer::DiffViewMode;
 pub use workspace::{
     FolderPickerFn, OperationKind, RecentRepoRecorderFn, ThemePreferenceSaverFn, WorkspaceServices,
     WorkspaceView,

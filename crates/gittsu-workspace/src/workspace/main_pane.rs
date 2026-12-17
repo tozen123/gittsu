@@ -315,6 +315,7 @@ impl WorkspaceView {
             .border_b_1()
             .border_color(colors.border_subtle)
             .child(side_control)
+            .child(self.render_diff_view_toggle("file-diff-view", cx))
             .child(div().flex_1())
             .child(side_button)
             .when(change.has_unstaged(), |this| {
@@ -327,6 +328,37 @@ impl WorkspaceView {
                         })),
                 )
             })
+    }
+
+    /// Segmented control switching between Unified and Split diff layouts.
+    fn render_diff_view_toggle(
+        &self,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> SegmentedControl {
+        let mode = self.diff_view_mode;
+        SegmentedControl::new(
+            id,
+            vec![
+                SegmentItem::new(
+                    SharedString::from(format!("{id}-unified")),
+                    DiffViewMode::Unified.label(),
+                    mode == DiffViewMode::Unified,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_diff_view_mode(DiffViewMode::Unified, cx);
+                    }),
+                ),
+                SegmentItem::new(
+                    SharedString::from(format!("{id}-split")),
+                    DiffViewMode::Split.label(),
+                    mode == DiffViewMode::Split,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_diff_view_mode(DiffViewMode::Split, cx);
+                    }),
+                ),
+            ],
+            self.theme,
+        )
     }
 
     fn render_commit_detail_pane(
@@ -375,7 +407,8 @@ impl WorkspaceView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(Spacing::XS))
+                                    .gap(px(Spacing::SM))
+                                    .child(self.render_diff_view_toggle("commit-diff-view", cx))
                                     .child(Icon::GitCommit.element(14.0, colors.accent_text))
                                     .child(StatusBadge::new(
                                         commit.short_id.clone(),
@@ -468,6 +501,55 @@ impl WorkspaceView {
             .into_any_element()
     }
 
+    /// Virtualized split (side-by-side) diff rows, with per-hunk stage / unstage buttons on Changes.
+    fn render_split_diff(&self, row_count: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .id("split-diff-scroll-container")
+            .size_full()
+            .child(
+                uniform_list(
+                    "split-diff-list",
+                    row_count,
+                    cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                        let theme = this.theme;
+                        let hunk_action = (this.state.active_tab() == SidebarTab::Changes)
+                            .then(|| this.hunk_action_label())
+                            .flatten();
+                        range
+                            .filter_map(|ix| {
+                                let row = this.cached_split_diff_rows.get(ix)?;
+                                let element = render_split_diff_row(ix, &row, &theme);
+                                Some(match (&row, hunk_action) {
+                                    (SplitDiffRow::HunkHeader { hunk_index, .. }, Some(label)) => {
+                                        let hunk_index = *hunk_index;
+                                        element.child(div().flex_1()).child(
+                                            Button::new(
+                                                SharedString::from(format!(
+                                                    "split-hunk-action-{hunk_index}"
+                                                )),
+                                                label,
+                                                theme,
+                                            )
+                                            .compact()
+                                            .on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.apply_hunk(hunk_index, cx);
+                                                }),
+                                            ),
+                                        )
+                                    }
+                                    _ => element,
+                                })
+                            })
+                            .collect()
+                    }),
+                )
+                .track_scroll(&self.diff_scroll_handle)
+                .size_full(),
+            )
+            .into_any_element()
+    }
+
     fn render_diff_body(&self, diff: &FileDiff, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
 
@@ -495,7 +577,10 @@ impl WorkspaceView {
                     .into_any_element()
             }
             FileDiff::Unified { .. } => {
-                let row_count = self.cached_diff_rows.len();
+                let row_count = match self.diff_view_mode {
+                    DiffViewMode::Unified => self.cached_diff_rows.len(),
+                    DiffViewMode::Split => self.cached_split_diff_rows.len(),
+                };
                 if row_count == 0 {
                     return EmptyState::new(
                         "Empty diff",
@@ -505,7 +590,10 @@ impl WorkspaceView {
                     .into_any_element();
                 }
 
-                self.render_unified_diff(row_count, cx)
+                match self.diff_view_mode {
+                    DiffViewMode::Unified => self.render_unified_diff(row_count, cx),
+                    DiffViewMode::Split => self.render_split_diff(row_count, cx),
+                }
             }
             FileDiff::Binary { size_bytes } => {
                 let detail = size_bytes.map_or_else(
