@@ -89,7 +89,7 @@ impl WorkspaceView {
                     EmptyState::new("Repository history unavailable", reason.clone(), theme)
                         .into_any_element()
                 }
-                CommitHistory::Available(_) => {
+                CommitHistory::Available(_) | CommitHistory::Partial { .. } => {
                     let Some(commit) = self.state.selected_commit_summary() else {
                         return EmptyState::new(
                             "No commit selected",

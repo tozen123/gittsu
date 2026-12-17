@@ -287,7 +287,7 @@ impl WorkspaceView {
                 theme,
             )
             .into_any_element(),
-            CommitHistory::Available(commits) => {
+            CommitHistory::Available(commits) | CommitHistory::Partial { commits, .. } => {
                 let count = commits.len();
                 let list = uniform_list(
                     "commit-history-list",
@@ -329,15 +329,22 @@ impl WorkspaceView {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .when(count == 200, |el| {
-                        el.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(theme.typography.caption))
-                                .p(px(Spacing::SM))
-                                .child("Showing the latest 200 commits"),
-                        )
-                    })
+                    .when_some(
+                        match &snapshot.history {
+                            CommitHistory::Partial { reason, .. } => Some(reason.clone()),
+                            _ => None,
+                        },
+                        |el, reason| {
+                            el.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(theme.typography.caption))
+                                    .p(px(Spacing::SM))
+                                    .debug_selector(|| "history-limit".to_owned())
+                                    .child(reason),
+                            )
+                        },
+                    )
                     .child(list)
                     .into_any_element()
             }

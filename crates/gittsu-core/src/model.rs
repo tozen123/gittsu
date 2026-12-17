@@ -652,6 +652,13 @@ impl CommitSummary {
 pub enum CommitHistory {
     /// Commit summaries are available to display.
     Available(Arc<[CommitSummary]>),
+    /// Usable summaries with an explicit traversal or reference limitation.
+    Partial {
+        /// Summaries in child-before-parent order.
+        commits: Arc<[CommitSummary]>,
+        /// Explanation shown above the history viewport.
+        reason: String,
+    },
     /// Commit history is unavailable for this repository or backend.
     Unavailable {
         /// Explanation shown in the History tab.
@@ -664,7 +671,7 @@ impl CommitHistory {
     #[must_use]
     pub fn commits(&self) -> &[CommitSummary] {
         match self {
-            Self::Available(commits) => commits,
+            Self::Available(commits) | Self::Partial { commits, .. } => commits,
             Self::Unavailable { .. } => &[],
         }
     }

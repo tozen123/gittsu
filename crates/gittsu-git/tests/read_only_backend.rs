@@ -555,3 +555,89 @@ fn commit_history_populates_parents_refs_and_multi_lane_merge_graph() -> Result<
     assert!(graph.max_lanes() >= 2);
     Ok(())
 }
+
+#[test]
+fn ancestor_tip_follows_descendants_and_ref_changes_invalidate_history() -> Result<(), GitError> {
+    let repo = TempRepo::init();
+    repo.write_file("a", "base");
+    repo.commit_all("base");
+    repo.git(&["branch", "old"]);
+    repo.write_file("a", "middle");
+    repo.commit_all("middle");
+    repo.write_file("a", "tip");
+    repo.commit_all("tip");
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(repo.path())?;
+    let first = backend.load_snapshot(&summary)?;
+    let commits = first.history.commits();
+    assert_eq!(
+        commits
+            .iter()
+            .map(|c| c.summary.as_str())
+            .collect::<Vec<_>>(),
+        ["tip", "middle", "base"]
+    );
+    repo.git(&["tag", "fresh", "HEAD~1"]);
+    let next = backend.load_snapshot(&summary)?;
+    assert!(
+        next.history.commits()[1]
+            .refs
+            .iter()
+            .any(|r| r.name == "fresh")
+    );
+    Ok(())
+}
+
+#[test]
+fn history_limit_is_visible_only_when_another_commit_exists() -> Result<(), GitError> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let repo = TempRepo::init();
+    let mut import = Command::new("git")
+        .current_dir(repo.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            repo.empty_config.path().join("gitconfig"),
+        )
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start import");
+    let mut input = import.stdin.take().expect("input");
+    for i in 1..=200 {
+        writeln!(
+            input,
+            "commit refs/heads/main\ncommitter Test <test@example.org> {i} +0000\ndata 1\nx\n"
+        )
+        .expect("commit");
+    }
+    drop(input);
+    assert!(import.wait().expect("import").success());
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(repo.path())?;
+    let exact = backend.load_snapshot(&summary)?;
+    assert_eq!(exact.history.commits().len(), 200);
+    assert!(matches!(exact.history, CommitHistory::Available(_)));
+    repo.write_file("next", "next");
+    repo.commit_all("next");
+    let more = backend.load_snapshot(&summary)?;
+    assert_eq!(more.history.commits().len(), 200);
+    assert!(matches!(more.history, CommitHistory::Partial { .. }));
+    Ok(())
+}
+
+#[test]
+fn damaged_ref_is_reported_without_hiding_valid_history() -> Result<(), GitError> {
+    let repo = TempRepo::init();
+    repo.write_file("a", "one");
+    repo.commit_all("one");
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(repo.path())?;
+    let _ = backend.load_snapshot(&summary)?;
+    repo.write_file(".git/refs/tags/broken", "invalid\n");
+    let partial = backend.load_snapshot(&summary)?;
+    assert_eq!(partial.history.commits().len(), 1);
+    assert!(matches!(partial.history, CommitHistory::Partial { .. }));
+    Ok(())
+}

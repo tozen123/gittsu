@@ -1,6 +1,6 @@
 //! Read-only commit history traversal and on-demand commit diff inspection via `gix`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -30,6 +30,7 @@ pub(crate) struct CachedHistory {
 }
 
 struct RefSnapshot {
+    incomplete: bool,
     head_ref: Option<String>,
     walk_tips: Vec<gix::ObjectId>,
     refs_by_commit: HashMap<gix::ObjectId, Vec<CommitRef>>,
@@ -37,13 +38,12 @@ struct RefSnapshot {
 }
 
 fn collect_refs_and_tips(repo: &gix::Repository, head_id: gix::ObjectId) -> RefSnapshot {
-    let head_ref = repo
-        .head_name()
-        .ok()
-        .flatten()
-        .map(|name| name.as_bstr().to_string());
+    let name = repo.head_name();
+    let mut incomplete = name.is_err();
+    let head_ref = name.ok().flatten().map(|name| name.as_bstr().to_string());
 
     let mut walk_tips = vec![head_id];
+    let mut seen = HashSet::from([head_id]);
     let mut refs_by_commit: HashMap<gix::ObjectId, Vec<CommitRef>> = HashMap::new();
     let mut fingerprint: Vec<(String, gix::ObjectId)> = Vec::new();
 
@@ -57,18 +57,23 @@ fn collect_refs_and_tips(repo: &gix::Repository, head_id: gix::ObjectId) -> RefS
     if let Ok(platform) = repo.references()
         && let Ok(iter) = platform.all()
     {
-        for mut reference in iter.flatten() {
+        for item in iter {
+            let Ok(mut reference) = item else {
+                incomplete = true;
+                continue;
+            };
             let full_name = reference.name().as_bstr().to_string();
             if full_name.starts_with("refs/remotes/") && full_name.ends_with("/HEAD") {
                 continue;
             }
             let Ok(peeled) = reference.peel_to_id() else {
+                incomplete = true;
                 continue;
             };
             let oid = peeled.detach();
 
             let commit_ref = if let Some(branch) = full_name.strip_prefix("refs/heads/") {
-                if !walk_tips.contains(&oid) {
+                if seen.insert(oid) {
                     walk_tips.push(oid);
                 }
                 let kind = if head_ref.as_deref() == Some(full_name.as_str()) {
@@ -99,6 +104,8 @@ fn collect_refs_and_tips(repo: &gix::Repository, head_id: gix::ObjectId) -> RefS
                 refs_by_commit.entry(oid).or_default().push(label);
             }
         }
+    } else {
+        incomplete = true;
     }
 
     fingerprint.sort();
@@ -108,6 +115,7 @@ fn collect_refs_and_tips(repo: &gix::Repository, head_id: gix::ObjectId) -> RefS
     }
 
     RefSnapshot {
+        incomplete,
         head_ref,
         walk_tips,
         refs_by_commit,
@@ -124,6 +132,7 @@ pub(crate) fn cached_history(
     let snapshot = head.map(|id| collect_refs_and_tips(repo, id));
 
     if let (Some(id), Some(ref_snap)) = (head, snapshot.as_ref())
+        && !ref_snap.incomplete
         && let Ok(guard) = cache.lock()
         && let Some(entry) = guard.as_ref()
         && entry.root == root
@@ -137,6 +146,7 @@ pub(crate) fn cached_history(
     match load_commit_history_with_refs(repo, snapshot) {
         Ok((value, used_refs)) => {
             if let (Some(head), Some(ref_snap)) = (head, used_refs)
+                && !ref_snap.incomplete
                 && let Ok(mut guard) = cache.lock()
             {
                 *guard = Some(CachedHistory {
@@ -194,7 +204,8 @@ fn load_commit_history_with_refs(
         })?;
 
     let mut commits = Vec::new();
-    for info_result in walk.take(MAX_HISTORY_COMMITS) {
+    let mut walk = walk;
+    for info_result in walk.by_ref().take(MAX_HISTORY_COMMITS) {
         let info = info_result.map_err(|err| GitError::BackendFailure {
             message: "Failed while traversing commit history.".to_owned(),
             detail: err.to_string(),
@@ -241,7 +252,69 @@ fn load_commit_history_with_refs(
         });
     }
 
-    Ok((CommitHistory::Available(Arc::from(commits)), Some(ref_snap)))
+    let capped = walk.next().is_some();
+    let commits = order_history(commits)?;
+    let history = if capped || ref_snap.incomplete {
+        let reason = match (capped, ref_snap.incomplete) {
+            (true, true) => "First 200 commits. Some refs unavailable.",
+            (true, false) => "Showing 200 commits. More history available.",
+            _ => "Some branches or tags could not be read.",
+        };
+        CommitHistory::Partial {
+            commits,
+            reason: reason.into(),
+        }
+    } else {
+        CommitHistory::Available(commits)
+    };
+    Ok((history, Some(ref_snap)))
+}
+
+// Walk order is only a tie breaker. A branch tip may also be another tip's ancestor.
+// Sort the bounded visible subgraph without traversing the entire repository.
+fn order_history(commits: Vec<CommitSummary>) -> Result<Arc<[CommitSummary]>, GitError> {
+    let indices: HashMap<_, _> = commits
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.as_str(), i))
+        .collect();
+    let mut children = vec![0usize; commits.len()];
+    let parents: Vec<Vec<usize>> = commits
+        .iter()
+        .map(|commit| {
+            commit
+                .parents
+                .iter()
+                .filter_map(|id| indices.get(id.as_str()).copied())
+                .inspect(|&i| children[i] += 1)
+                .collect()
+        })
+        .collect();
+    let mut ready: BTreeSet<_> = children
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &n)| (n == 0).then_some(i))
+        .collect();
+    let mut slots: Vec<_> = commits.into_iter().map(Some).collect();
+    let mut ordered = Vec::with_capacity(slots.len());
+    while let Some(i) = ready.pop_first() {
+        if let Some(commit) = slots[i].take() {
+            ordered.push(commit);
+        }
+        for &p in &parents[i] {
+            children[p] -= 1;
+            if children[p] == 0 {
+                ready.insert(p);
+            }
+        }
+    }
+    if ordered.len() != slots.len() {
+        return Err(GitError::BackendFailure {
+            message: "Cannot order commit history.".into(),
+            detail: "Cyclic parent relationship".into(),
+        });
+    }
+    Ok(ordered.into())
 }
 
 /// Loads changed file paths and combined unified diff hunks for `commit_id`.
