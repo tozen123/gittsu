@@ -38,6 +38,14 @@ Mandatory rules for all AI-assisted development sessions in this repository.
   - Update relevant documentation when architecture or behavior changes.
   - Add regression tests for every bug fixed.
 
+## Preventing regressions
+
+- Prove list and canvas changes through the real GPUI control. Measure the visible row and its usable content area, click a non-default item and verify selection. Include a constrained viewport and any header, notice or limit that competes for space.
+- Keep data preparation outside render. Build expensive projections on workers only as needed. Identify their source and generation, reuse unchanged results and test stale completion after a selection or repository switch.
+- Keep the workspace root responsible for composing panes and routing events. Add feature-specific rendering and tests to their owning modules. Check dependency boundaries for new files.
+- Show failures before previous success and explain incomplete results. Never draw distinct graph lanes at the same coordinate to fit a narrow panel.
+- Update the relevant documentation and regression matrix with behavior changes. For projection changes measure each affected mode on both large and fragmented inputs. Report preparation separately from interactive rendering.
+
 ## Prohibited Shortcuts
 
 - Never disable or weaken Clippy, rustfmt, architecture tests, or CI gates to hide failures.

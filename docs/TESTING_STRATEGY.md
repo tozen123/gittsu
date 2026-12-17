@@ -54,6 +54,17 @@ Executed with GPUI 0.3.0's `test-support` feature (`#[gpui::test]` and `TestAppC
 
 > **Limitation:** Headless GPUI tests verify element tree construction, state transitions, focus, and action dispatch. They do not verify GPU shader output, native DirectX presentation, DPI scaling, or OS screen-reader integration.
 
+### Rendered behavior gates
+
+Exercise GPUI controls through their actual click or keyboard paths. Inspect bounds after layout and interact with a non-default row. A test that only reads the cache or selected mode misses a collapsed viewport.
+
+| Area | Regression coverage |
+| --- | --- |
+| History | Verify text width and graph space, click the second row, then test the narrow sidebar with the limit notice, eight lanes and scrolling to row 200. Check rail coordinates and contrast on normal, hover and selected surfaces in both themes. |
+| Git traversal | Use disposable Git repos for an ancestor tip, merges, a changed tag at the same HEAD, a malformed ref, and 200 versus 201 commits. Expect partial results to be identified. |
+| Diffs | Check visible rows in both modes, pairing and padding, an insertion of 200,000 lines, no eager split index, mode reuse and invalidation during a repository switch. |
+| Activity | Verify failed refresh overrides earlier success, retry restores activity, clone records the destination, and repository switching restores the correct session. |
+
 ### 4. Regression matrix for changes to repository operations
 
 | Scenario | Must prove |
@@ -72,7 +83,7 @@ Use disposable directories and local remotes. Keep mutations out of the develope
 
 ### 5. Architecture and automation
 
-The [architecture suite](../crates/gittsu-app/tests/architecture.rs) checks normal and build dependency edges, inherited workspace lints, recursive feature colors and subprocess placement. It confirms nested workspace modules are included. These textual checks cannot prove that every render function is pure.
+The [architecture suite](../crates/gittsu-app/tests/architecture.rs) checks normal and build dependency edges, inherited workspace lints, recursive feature colors and subprocess placement. It confirms nested workspace modules are included and checks presentation-only panes for direct projection, task and I/O calls. These textual checks cannot prove that every render function is pure.
 
 Run from the workspace root in this order.
 

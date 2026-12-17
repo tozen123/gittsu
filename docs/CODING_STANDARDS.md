@@ -61,3 +61,11 @@ gittsu follows strict Rust systems engineering practices focused on correctness,
 For every defect add a regression that fails for the old behavior. Exercise the refused action and assert what stayed unchanged, including repository identity and bytes where relevant. Use controlled completion order or observable signals instead of guessed sleeps. Cover a successful retry with a fresh review where appropriate.
 
 Update rustdoc, recovery guidance, limits and relevant tests together. Run the complete [verification sequence](TESTING_STRATEGY.md) with the committed lockfile. Report exact commands, failures, skipped platforms and measurements. Do not relax a lint, architecture check or CI gate to ship a change.
+
+## Derived state and layout review
+
+1. Name the source, owner, lifetime and invalidation event of every cache. Keep derived data immutable. Capture a generation and repository identity, and recheck the selected source when a worker completes. Do not use a path or row number alone as a cache key.
+2. Keep the window root focused on routing and composition. Put list geometry, row rendering and interaction tests with the pane that owns them. Split by responsibility instead of file length. Avoid allocating geometry buffers inside visible-row callbacks.
+3. A virtual list needs a parent with a definite size. Reserve room for fixed controls and notices, give the list the remaining space and allow it to shrink. Check narrow and scrolled states. A nonempty model alone cannot prove that a user can see a row.
+4. Preserve relationships and disclose limits. Show an explicit partial state when some usable data survives a read error. Keep failure messaging above stale success and test a successful retry.
+5. Treat performance evidence as scoped to the measurement. Check active and inactive mode costs, fragmented and contiguous inputs, and separate preparation latency from frame pacing. Document changes alongside the code.

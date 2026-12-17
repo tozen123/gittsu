@@ -25,7 +25,7 @@ cargo build --release -p gittsu-app --locked
 ./scripts/smoke.ps1 -Files 10000 -DelayMs 10000
 ```
 
-The release example constructs one insertion hunk of 10,000, 50,000 or 200,000 four-byte lines before starting the timer. It reports the median of 11 batches of 1,000 index constructions and drops, amortized per call. It separately reads the last 40 rows outside each timing. The desktop binary accepts a path and `--smoke-exit-ms`. Large synthetic data belongs in examples and test fixtures.
+The release example prepares inputs before timing. It reports the median of 11 batches of constructions and drops, amortized per call. Each batch runs 1,000 unified projections, 10 split projections or 100 graph layouts. Single insertions use four-byte lines. The fragmented fixture uses 10,000 one-line hunks. Graphs use 200 synthetic commits across parallel chains. The desktop binary accepts a path and `--smoke-exit-ms`. Large synthetic data belongs in examples and test fixtures.
 
 `DiffRows` shares the underlying hunks, builds one offset per hunk and uses binary search for visible rows. The cost depends on hunk count. A single large insertion tests the former line-copy cost. It does not represent a many-hunk diff, Git conversion, text shaping, layout, painting or scrolling FPS.
 
@@ -53,4 +53,28 @@ The pre-change December 2026 review timed eager projection of the same inputs in
 
 ## Work budgets
 
-Keep Git, storage, network and subprocess work off the render path. Recompute selected indices and status counts when accepting a snapshot. Virtualize rows, index local branch names for membership tests and reuse a successful history by root and HEAD. File, commit, diagnostic and tracking limits are documented in [Git backend](GIT_BACKEND.md).
+Keep Git, storage, network and subprocess work off the render path. Recompute selected indices and status counts when accepting a snapshot. Virtualize rows, index local branch names for membership tests and reuse successful history by root, symbolic HEAD, full tip ID and ref fingerprint. File, commit, diagnostic and tracking limits are documented in [Git backend](GIT_BACKEND.md).
+
+## History and split projection measurements
+
+Windows x64 release example, December 2026. The timings include index construction and destruction, excluding Git reads, text shaping, GPUI layout, painting and scrolling. They do not establish a frame rate.
+
+| Input | Unified median | Split median |
+| --- | ---: | ---: |
+| 10,000 lines | 69 ns | 4,140 ns |
+| 50,000 lines | 36 ns | 60,530 ns |
+| 200,000 lines | 44 ns | 493,630 ns |
+| 10,000 short hunks | 8,746 ns | 1,103,800 ns |
+
+For 200 commits, median graph preparation took 54,228 ns at one lane, 112,973 ns at eight lanes and 236,013 ns at 32 lanes. Unchanged shared history reuses the accepted graph. Split preparation scans the lines once on demand, storing a header and contiguous runs rather than an entry for each line. Alternating edits can still require memory proportional to the number of lines.
+
+### Windows release smoke after the history changes
+
+The release executable measured 14,342,656 bytes. The isolated Windows fixture produced the following single-run samples on December 17, 2026.
+
+| Untracked files | Timer | Workspace callback | Repository callback | Sampled working set | CPU sample |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 500 | 5 s | 403 ms | 445 ms | 77.3 MiB | 0.0 ms over 1,016 ms |
+| 10,000 | 10 s | 1,351 ms | 1,439 ms | 78.2 MiB | 0.0 ms over 1,010 ms |
+
+The larger fixture exceeded the 500 ms startup target. These are individual runs with uncontrolled cache warmth. The disposable checkout has no commits, so the launch check does not exercise populated graph painting. Use the separate GPUI History interaction tests for viewport regressions and desktop profiling for sustained scrolling.

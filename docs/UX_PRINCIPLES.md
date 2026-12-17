@@ -21,6 +21,7 @@ Keep the repository, branch, selected side and intended action visible together.
 | Ctrl+Enter | Commit eligible staged changes |
 | Ctrl+Shift+N | New branch |
 | Ctrl+Shift+T | Toggle light and dark |
+| Ctrl+Shift+D | Toggle Unified and Split diff views |
 | Tab / Shift+Tab | Move focus within the active context |
 | Escape | Dismiss a dialog or menu, or clear selection |
 
