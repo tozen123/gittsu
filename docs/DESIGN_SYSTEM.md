@@ -238,6 +238,8 @@ Compact mode limits the graph to 40% of the sidebar and clips between lanes. A c
 
 ## Commit inspector
 
+Right-click the commit header for the same actions as its History row, including opening the repository folder. Right-click a changed file or its diff path to copy paths, reveal it or open the current checkout copy. Keep historical file menus read-only. If a file is missing, Reveal opens the closest existing folder inside the checkout.
+
 Keep the subject, message, author, UTC date, commit ID and abbreviated parents above the file list. **Copy SHA** copies the full commit ID. The metadata area scrolls at 144 px so long messages leave the files and diff usable. Show at most four parent IDs and a count for any others.
 
 The summary strip shows the changed path count and line totals. Mark partial previews and first-parent comparisons. Allocate 28% of the detail area to a virtualized file list, bounded to 132–320 px. Each row shows the filename, directory and change icon. Highlight the selection. The adjoining diff header contains its path, additions, deletions and Unified/Split control. History has no staging or discard controls.

@@ -2,6 +2,7 @@
 
 mod changes;
 mod commit_detail;
+mod context_menu;
 mod filters;
 mod find;
 mod git_actions;
@@ -56,6 +57,9 @@ use crate::diff_viewer::{
     index_split_hunks, render_diff_row, render_split_diff_row,
 };
 
+/// Worker callback returning a native path and whether to select a file in its parent.
+pub type ShellTargetFn = Arc<dyn Fn(&Path, &Path) -> Option<(PathBuf, bool)> + Send + Sync>;
+
 /// Blocking native folder picker callback invoked on GPUI's background executor.
 pub type FolderPickerFn = Arc<dyn Fn(Option<&Path>) -> Option<PathBuf> + Send + Sync>;
 
@@ -78,6 +82,8 @@ pub struct WorkspaceServices {
     pub initial_folder: Option<PathBuf>,
     /// Blocking native folder picker invoked on GPUI's background executor.
     pub pick_folder: Option<FolderPickerFn>,
+    /// Resolve the current checkout's files and folders for the system shell.
+    pub shell_target: Option<ShellTargetFn>,
     /// Persistence hook invoked on GPUI's background executor when a repository opens cleanly.
     pub record_recent_repo: Option<RecentRepoRecorderFn>,
     /// Repository mutations (stage, commit, branches, sync, clone). `None` keeps the
@@ -106,6 +112,7 @@ impl Default for WorkspaceServices {
         Self {
             initial_folder: None,
             pick_folder: None,
+            shell_target: None,
             record_recent_repo: None,
             git_operations: None,
             git_version: None,
@@ -154,6 +161,7 @@ pub struct WorkspaceView {
     diff_loading: bool,
     diff_error: Option<GitError>,
     open_menu: Option<OpenMenu>,
+    context_menu: Option<context_menu::ContextMenuState>,
     sidebar_width: f32,
     sidebar_resizing: bool,
     show_error_details: bool,
@@ -268,6 +276,7 @@ impl WorkspaceView {
             diff_loading: false,
             diff_error: None,
             open_menu: None,
+            context_menu: None,
             sidebar_width: ControlMetrics::SIDEBAR_WIDTH,
             sidebar_resizing: false,
             show_error_details: false,
@@ -409,7 +418,7 @@ impl WorkspaceView {
     }
 
     fn close_menus(&mut self, cx: &mut Context<Self>) -> bool {
-        let was_open = self.open_menu.take().is_some();
+        let was_open = self.open_menu.take().is_some() | self.context_menu.take().is_some();
         if was_open {
             cx.notify();
         }
@@ -418,6 +427,7 @@ impl WorkspaceView {
 
     /// Opens `menu`, or closes it when it is already the open one.
     fn toggle_menu(&mut self, menu: OpenMenu, cx: &mut Context<Self>) {
+        self.context_menu = None;
         self.open_menu = if self.open_menu == Some(menu) {
             None
         } else {
@@ -834,17 +844,29 @@ impl Render for WorkspaceView {
             .children(self.render_status_details())
             .when_some(self.open_menu, |this, menu| {
                 this.child(Self::render_menu_backdrop(cx))
-                    .child(match menu {
-                        OpenMenu::Repository => self.render_repo_dropdown(cx).into_any_element(),
-                        OpenMenu::Branch => self.render_branch_menu(window, cx).into_any_element(),
-                        OpenMenu::App => self.render_app_menu(cx).into_any_element(),
-                    })
+                    .child(self.render_open_menu(menu, window, cx))
+            })
+            .when_some(self.render_context_menu(window, cx), |this, menu| {
+                this.child(Self::render_menu_backdrop(cx)).child(menu)
             })
             .children(self.render_dialog(cx))
     }
 }
 
 impl WorkspaceView {
+    fn render_open_menu(
+        &self,
+        menu: OpenMenu,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        match menu {
+            OpenMenu::Repository => self.render_repo_dropdown(cx).into_any_element(),
+            OpenMenu::Branch => self.render_branch_menu(window, cx).into_any_element(),
+            OpenMenu::App => self.render_app_menu(cx).into_any_element(),
+        }
+    }
+
     /// Transparent backdrop under an open menu: a click anywhere outside the menu closes it.
     fn render_menu_backdrop(cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -857,6 +879,12 @@ impl WorkspaceView {
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.close_menus(cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
                 cx.listener(|this, _: &MouseDownEvent, _, cx| {
                     this.close_menus(cx);
                 }),

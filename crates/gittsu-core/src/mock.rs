@@ -312,6 +312,22 @@ pub enum MockOperationCall {
     Push,
     /// [`GitOperations::clone_repository`] with URL and destination.
     Clone(String, PathBuf),
+    /// [`GitOperations::add_to_gitignore`] with pattern.
+    AddToGitignore(String),
+    /// [`GitOperations::create_branch_at`] with branch name and commit ID.
+    CreateBranchAt(String, String),
+    /// [`GitOperations::amend_commit`].
+    AmendCommit(CommitMessage),
+    /// [`GitOperations::revert_commit`] with commit ID.
+    RevertCommit(String),
+    /// [`GitOperations::cherry_pick`] with commit ID.
+    CherryPick(String),
+    /// [`GitOperations::undo_last_commit`].
+    UndoLastCommit,
+    /// [`GitOperations::create_tag`] with tag name and commit ID.
+    CreateTag(String, String),
+    /// [`GitOperations::checkout_commit`] with commit ID.
+    CheckoutCommit(String),
 }
 
 impl MockOperationCall {
@@ -330,6 +346,14 @@ impl MockOperationCall {
             Self::Pull => "pull",
             Self::Push => "push",
             Self::Clone(..) => "clone",
+            Self::AddToGitignore(_) => "add_to_gitignore",
+            Self::CreateBranchAt(..) => "create_branch_at",
+            Self::AmendCommit(_) => "amend_commit",
+            Self::RevertCommit(_) => "revert_commit",
+            Self::CherryPick(_) => "cherry_pick",
+            Self::UndoLastCommit => "undo_last_commit",
+            Self::CreateTag(..) => "create_tag",
+            Self::CheckoutCommit(_) => "checkout_commit",
         }
     }
 }
@@ -535,5 +559,118 @@ impl GitOperations for MockGitOperations {
             ctx,
         )?;
         Ok(destination.to_path_buf())
+    }
+
+    fn add_to_gitignore(
+        &self,
+        repo: &RepositorySummary,
+        pattern: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        crate::operations::validate_gitignore_pattern(pattern)?;
+        self.record(
+            ctx,
+            Some(repo),
+            MockOperationCall::AddToGitignore(pattern.to_owned()),
+        )
+    }
+
+    fn create_branch_at(
+        &self,
+        repo: &RepositorySummary,
+        name: &str,
+        start_point: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        crate::validate_branch_name(name)?;
+        crate::operations::validate_commit_id(start_point)?;
+        self.record(
+            ctx,
+            Some(repo),
+            MockOperationCall::CreateBranchAt(name.to_owned(), start_point.to_owned()),
+        )
+    }
+
+    fn amend_commit(
+        &self,
+        repo: &RepositorySummary,
+        message: &CommitMessage,
+        ctx: &OperationContext,
+    ) -> Result<CommitOutcome, GitError> {
+        message.to_message_text()?;
+        self.record(
+            ctx,
+            Some(repo),
+            MockOperationCall::AmendCommit(message.clone()),
+        )?;
+        Ok(CommitOutcome {
+            short_id: "a3e9d01".to_owned(),
+        })
+    }
+
+    fn revert_commit(
+        &self,
+        repo: &RepositorySummary,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        crate::operations::validate_commit_id(commit_id)?;
+        self.record(
+            ctx,
+            Some(repo),
+            MockOperationCall::RevertCommit(commit_id.to_owned()),
+        )
+    }
+
+    fn cherry_pick(
+        &self,
+        repo: &RepositorySummary,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        crate::operations::validate_commit_id(commit_id)?;
+        self.record(
+            ctx,
+            Some(repo),
+            MockOperationCall::CherryPick(commit_id.to_owned()),
+        )
+    }
+
+    fn undo_last_commit(
+        &self,
+        repo: &RepositorySummary,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        self.record(ctx, Some(repo), MockOperationCall::UndoLastCommit)
+    }
+
+    fn create_tag(
+        &self,
+        repo: &RepositorySummary,
+        name: &str,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        crate::validate_branch_name(name)?;
+        crate::operations::validate_commit_id(commit_id)?;
+        self.record(
+            ctx,
+            Some(repo),
+            MockOperationCall::CreateTag(name.to_owned(), commit_id.to_owned()),
+        )
+    }
+
+    fn checkout_commit(
+        &self,
+        repo: &RepositorySummary,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        crate::operations::validate_commit_id(commit_id)?;
+        self.record(
+            ctx,
+            Some(repo),
+            MockOperationCall::CheckoutCommit(commit_id.to_owned()),
+        )
     }
 }

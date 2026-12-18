@@ -215,7 +215,7 @@ fn branch_menu_switches_branches_and_creates_new_ones(cx: &mut TestAppContext) {
     cx.read(|cx| {
         assert!(matches!(
             view.read(cx).dialog,
-            Some(DialogState::NewBranch { error: Some(_) })
+            Some(DialogState::NewBranch { error: Some(_), .. })
         ));
     });
     assert_eq!(ops.calls().len(), 1, "invalid names never reach Git");

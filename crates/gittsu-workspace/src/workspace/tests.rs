@@ -1,4 +1,5 @@
 mod changes;
+mod context_menu;
 mod filters;
 mod find;
 mod github;

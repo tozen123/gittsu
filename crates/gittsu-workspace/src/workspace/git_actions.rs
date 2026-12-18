@@ -9,6 +9,7 @@
 mod branches;
 mod clone;
 mod commit;
+pub(super) mod context_actions;
 mod discard;
 mod staging;
 mod sync;
@@ -53,6 +54,20 @@ pub enum OperationKind {
     Push,
     /// `git clone`.
     Clone,
+    /// Appending a pattern to `.gitignore`.
+    Ignore,
+    /// Amending `HEAD`.
+    AmendCommit,
+    /// Reverting a commit.
+    RevertCommit,
+    /// Cherry-picking a commit.
+    CherryPick,
+    /// Soft-resetting `HEAD` to `HEAD~1`.
+    UndoCommit,
+    /// Creating a tag at a commit.
+    CreateTag,
+    /// Checking out a commit in detached `HEAD`.
+    CheckoutCommit,
 }
 
 impl OperationKind {
@@ -114,6 +129,23 @@ impl NoticeState {
     }
 }
 
+/// Commit metadata captured when opening a commit-scoped dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CommitTarget {
+    pub(super) id: String,
+    pub(super) short_id: String,
+    pub(super) summary: String,
+}
+
+/// Mutating commit action requiring a confirmation prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CommitContextAction {
+    UndoLastCommit,
+    RevertCommit,
+    CherryPick,
+    CheckoutCommit,
+}
+
 /// Modal dialog currently open.
 pub(super) enum DialogState {
     /// Confirm discarding the working-tree changes of `changes`.
@@ -123,8 +155,31 @@ pub(super) enum DialogState {
         generation: u64,
         review: Option<[u8; 32]>,
     },
-    /// Name a new branch created from `HEAD`.
-    NewBranch { error: Option<SharedString> },
+    /// Confirm appending a pattern to `.gitignore`.
+    ConfirmIgnore {
+        pattern: SharedString,
+        description: SharedString,
+    },
+    /// Name a new branch created from `HEAD` or from `start_point`.
+    NewBranch {
+        start_point: Option<CommitTarget>,
+        error: Option<SharedString>,
+    },
+    /// Amend the current `HEAD` commit message (and include any staged changes).
+    AmendCommit {
+        commit: CommitTarget,
+        error: Option<SharedString>,
+    },
+    /// Name a new tag on `commit`.
+    CreateTag {
+        commit: CommitTarget,
+        error: Option<SharedString>,
+    },
+    /// Confirm a commit action (undo, revert, cherry-pick, or detached checkout).
+    ConfirmCommitAction {
+        action: CommitContextAction,
+        commit: CommitTarget,
+    },
     /// Clone a remote repository.
     Clone {
         error: Option<SharedString>,
@@ -153,7 +208,10 @@ pub(super) enum BranchListState {
 pub(super) struct WorkspaceInputs {
     pub(super) commit_summary: Entity<TextInput>,
     pub(super) commit_description: Entity<TextInput>,
+    pub(super) amend_summary: Entity<TextInput>,
+    pub(super) amend_description: Entity<TextInput>,
     pub(super) branch_name: Entity<TextInput>,
+    pub(super) tag_name: Entity<TextInput>,
     pub(super) clone_url: Entity<TextInput>,
     pub(super) clone_path: Entity<TextInput>,
     pub(super) changes_filter: Entity<TextInput>,
@@ -173,7 +231,15 @@ impl WorkspaceInputs {
                     .multiline(3)
                     .placeholder("Description")
             }),
+            amend_summary: cx
+                .new(|cx| TextInput::new(*theme, cx).placeholder("Summary (required)")),
+            amend_description: cx.new(|cx| {
+                TextInput::new(*theme, cx)
+                    .multiline(3)
+                    .placeholder("Description")
+            }),
             branch_name: cx.new(|cx| TextInput::new(*theme, cx).placeholder("feature/my-change")),
+            tag_name: cx.new(|cx| TextInput::new(*theme, cx).placeholder("v1.0.0")),
             clone_url: cx.new(|cx| {
                 TextInput::new(*theme, cx).placeholder("https://github.com/owner/repository.git")
             }),
@@ -204,7 +270,35 @@ impl WorkspaceInputs {
                         this.create_branch_from_dialog(cx);
                     }
                     TextInputEvent::Changed => {
-                        if let Some(DialogState::NewBranch { error }) = this.dialog.as_mut() {
+                        if let Some(DialogState::NewBranch { error, .. }) = this.dialog.as_mut() {
+                            *error = None;
+                        }
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &self.amend_summary,
+                |this, _, event: &TextInputEvent, cx| match event {
+                    TextInputEvent::Submit => {
+                        this.confirm_amend_commit(cx);
+                    }
+                    TextInputEvent::Changed => {
+                        if let Some(DialogState::AmendCommit { error, .. }) = this.dialog.as_mut() {
+                            *error = None;
+                        }
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe(
+                &self.tag_name,
+                |this, _, event: &TextInputEvent, cx| match event {
+                    TextInputEvent::Submit => {
+                        this.confirm_create_tag(cx);
+                    }
+                    TextInputEvent::Changed => {
+                        if let Some(DialogState::CreateTag { error, .. }) = this.dialog.as_mut() {
                             *error = None;
                         }
                         cx.notify();
@@ -252,11 +346,14 @@ impl WorkspaceInputs {
         ]
     }
 
-    pub(super) fn all(&self) -> [&Entity<TextInput>; 9] {
+    pub(super) fn all(&self) -> [&Entity<TextInput>; 12] {
         [
             &self.commit_summary,
             &self.commit_description,
+            &self.amend_summary,
+            &self.amend_description,
             &self.branch_name,
+            &self.tag_name,
             &self.clone_url,
             &self.clone_path,
             &self.changes_filter,

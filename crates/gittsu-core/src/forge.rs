@@ -59,6 +59,12 @@ impl GitHubRepo {
             encode_path(branch)
         )
     }
+
+    /// Commit page on `web_base`.
+    #[must_use]
+    pub fn commit_url(&self, web_base: &str, sha: &str) -> String {
+        format!("{}/commit/{}", self.web_url(web_base), encode_path(sha))
+    }
 }
 
 /// Percent-encodes a branch name for a URL path, keeping `/` separators.

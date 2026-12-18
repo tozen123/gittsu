@@ -7,7 +7,9 @@ use gpui::AnimationExt;
 use gpui::{AnyElement, Context, IntoElement, Role, SharedString, div, prelude::*, px};
 
 use super::WorkspaceView;
-use super::git_actions::{BranchListState, DialogState, OperationKind};
+use super::git_actions::{
+    BranchListState, CommitContextAction, CommitTarget, DialogState, OperationKind,
+};
 
 /// Width of the branch dropdown.
 const BRANCH_MENU_WIDTH: f32 = 320.0;
@@ -185,8 +187,23 @@ impl WorkspaceView {
             } => self
                 .render_discard_dialog(changes, review.is_some(), cx)
                 .into_any_element(),
-            DialogState::NewBranch { error } => self
-                .render_new_branch_dialog(error.clone(), cx)
+            DialogState::ConfirmIgnore {
+                pattern,
+                description,
+            } => self
+                .render_ignore_dialog(pattern.clone(), description.clone(), cx)
+                .into_any_element(),
+            DialogState::NewBranch { start_point, error } => self
+                .render_new_branch_dialog(start_point.as_ref(), error.clone(), cx)
+                .into_any_element(),
+            DialogState::AmendCommit { commit, error } => self
+                .render_amend_commit_dialog(commit, error.clone(), cx)
+                .into_any_element(),
+            DialogState::CreateTag { commit, error } => self
+                .render_create_tag_dialog(commit, error.clone(), cx)
+                .into_any_element(),
+            DialogState::ConfirmCommitAction { action, commit } => self
+                .render_commit_action_dialog(*action, commit, cx)
                 .into_any_element(),
             DialogState::Clone { error, .. } => self
                 .render_clone_dialog(error.clone(), cx)
@@ -298,6 +315,7 @@ impl WorkspaceView {
 
     fn render_new_branch_dialog(
         &self,
+        start_point: Option<&CommitTarget>,
         error: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -306,12 +324,25 @@ impl WorkspaceView {
             .state
             .snapshot()
             .map_or_else(String::new, |snap| snap.branch.display_name());
+        let (title, description) = match start_point {
+            Some(commit) => (
+                "Create a branch from commit",
+                format!(
+                    "The new branch starts at {} ({}) and is checked out.",
+                    commit.short_id, commit.summary
+                ),
+            ),
+            None => (
+                "Create a branch",
+                format!(
+                    "The new branch starts at the current commit of {base} and is checked out. \
+                     Uncommitted changes come along."
+                ),
+            ),
+        };
 
-        Dialog::new("new-branch-dialog", "Create a branch", theme)
-            .description(format!(
-                "The new branch starts at the current commit of {base} and is checked out. \
-                 Uncommitted changes come along."
-            ))
+        Dialog::new("new-branch-dialog", title, theme)
+            .description(description)
             .on_dismiss(cx.listener(|this, _, _, cx| {
                 this.close_dialog(cx);
             }))
@@ -480,5 +511,253 @@ impl WorkspaceView {
                         })),
                 )
         }
+    }
+
+    fn render_ignore_dialog(
+        &self,
+        pattern: SharedString,
+        description: SharedString,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        let colors = theme.colors;
+        let typography = theme.typography;
+
+        Dialog::new("ignore-dialog", "Add to .gitignore?", theme)
+            .width(440.0)
+            .description(description)
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.close_dialog(cx);
+            }))
+            .body(
+                div()
+                    .px(px(Spacing::SM))
+                    .py(px(Spacing::XS))
+                    .rounded(px(ControlMetrics::RADIUS_SM))
+                    .bg(colors.background)
+                    .border_1()
+                    .border_color(colors.border_subtle)
+                    .text_size(px(typography.secondary))
+                    .text_color(colors.text_primary)
+                    .child(pattern),
+            )
+            .action(
+                Button::new("ignore-cancel", "Cancel", theme)
+                    .focus_handle(self.cancel_focus.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_dialog(cx);
+                    })),
+            )
+            .action(
+                Button::new("ignore-confirm", "Add to .gitignore", theme)
+                    .focus_handle(self.confirm_focus.clone())
+                    .variant(ButtonVariant::Primary)
+                    .leading_icon(Icon::Plus)
+                    .blocked_by(self.mutation_blocker())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_ignore(cx);
+                    })),
+            )
+    }
+
+    fn render_amend_commit_dialog(
+        &self,
+        commit: &CommitTarget,
+        error: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        let staged = self.staged_file_count();
+        let staged_note = if staged == 0 {
+            format!(
+                "Rewrites {} ({}) with the updated message. No additional staged files will be included.",
+                commit.short_id, commit.summary
+            )
+        } else {
+            format!(
+                "Rewrites {} ({}) and includes {staged} staged file{}.",
+                commit.short_id,
+                commit.summary,
+                if staged == 1 { "" } else { "s" }
+            )
+        };
+
+        Dialog::new("amend-commit-dialog", "Amend commit", theme)
+            .width(480.0)
+            .description(staged_note)
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.close_dialog(cx);
+            }))
+            .body(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(Spacing::XS))
+                    .child(self.render_field_label("Summary"))
+                    .child(self.inputs.amend_summary.clone()),
+            )
+            .body(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(Spacing::XS))
+                    .child(self.render_field_label("Description"))
+                    .child(self.inputs.amend_description.clone()),
+            )
+            .body(div().children(self.render_dialog_error(error)))
+            .action(
+                Button::new("amend-cancel", "Cancel", theme)
+                    .focus_handle(self.cancel_focus.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_dialog(cx);
+                    })),
+            )
+            .action(
+                Button::new("amend-confirm", "Amend Commit", theme)
+                    .focus_handle(self.confirm_focus.clone())
+                    .variant(ButtonVariant::Primary)
+                    .leading_icon(Icon::GitCommit)
+                    .blocked_by(self.mutation_blocker().or_else(|| {
+                        self.inputs
+                            .amend_summary
+                            .read(cx)
+                            .text()
+                            .trim()
+                            .is_empty()
+                            .then_some("Enter a commit summary")
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_amend_commit(cx);
+                    })),
+            )
+    }
+
+    fn render_create_tag_dialog(
+        &self,
+        commit: &CommitTarget,
+        error: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        Dialog::new("create-tag-dialog", "Create a tag", theme)
+            .width(440.0)
+            .description(format!(
+                "Creates a lightweight tag pointing at {} ({}).",
+                commit.short_id, commit.summary
+            ))
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.close_dialog(cx);
+            }))
+            .body(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(Spacing::XS))
+                    .child(self.render_field_label("Tag name"))
+                    .child(self.inputs.tag_name.clone()),
+            )
+            .body(div().children(self.render_dialog_error(error)))
+            .action(
+                Button::new("create-tag-cancel", "Cancel", theme)
+                    .focus_handle(self.cancel_focus.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_dialog(cx);
+                    })),
+            )
+            .action(
+                Button::new("create-tag-confirm", "Create Tag", theme)
+                    .focus_handle(self.confirm_focus.clone())
+                    .variant(ButtonVariant::Primary)
+                    .leading_icon(Icon::Plus)
+                    .blocked_by(self.mutation_blocker().or_else(|| {
+                        self.inputs
+                            .tag_name
+                            .read(cx)
+                            .text()
+                            .trim()
+                            .is_empty()
+                            .then_some("Enter a tag name")
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_create_tag(cx);
+                    })),
+            )
+    }
+
+    fn render_commit_action_dialog(
+        &self,
+        action: CommitContextAction,
+        commit: &CommitTarget,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        let (title, description, confirm_label, icon, variant) = match action {
+            CommitContextAction::UndoLastCommit => (
+                "Undo last commit?",
+                format!(
+                    "Moves HEAD back to the parent of {} ({}) using a soft reset. \
+                     All changes from the commit remain staged in Changes.",
+                    commit.short_id, commit.summary
+                ),
+                "Undo Commit",
+                Icon::Undo2,
+                ButtonVariant::Danger,
+            ),
+            CommitContextAction::RevertCommit => (
+                "Revert changes in commit?",
+                format!(
+                    "Creates a new commit that undoes the changes introduced by {} ({}).",
+                    commit.short_id, commit.summary
+                ),
+                "Revert Commit",
+                Icon::Undo2,
+                ButtonVariant::Primary,
+            ),
+            CommitContextAction::CherryPick => (
+                "Cherry-pick commit?",
+                format!(
+                    "Applies the changes from {} ({}) onto the current branch as a new commit.",
+                    commit.short_id, commit.summary
+                ),
+                "Cherry-pick",
+                Icon::GitCommit,
+                ButtonVariant::Primary,
+            ),
+            CommitContextAction::CheckoutCommit => (
+                "Checkout commit (detached HEAD)?",
+                format!(
+                    "Checks out {} ({}) directly. You will be in a detached HEAD state until you \
+                     switch back to or create a branch.",
+                    commit.short_id, commit.summary
+                ),
+                "Checkout Commit",
+                Icon::ArrowRight,
+                ButtonVariant::Primary,
+            ),
+        };
+
+        Dialog::new("commit-action-dialog", title, theme)
+            .width(460.0)
+            .description(description)
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.close_dialog(cx);
+            }))
+            .action(
+                Button::new("commit-action-cancel", "Cancel", theme)
+                    .focus_handle(self.cancel_focus.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_dialog(cx);
+                    })),
+            )
+            .action(
+                Button::new("commit-action-confirm", confirm_label, theme)
+                    .focus_handle(self.confirm_focus.clone())
+                    .variant(variant)
+                    .leading_icon(icon)
+                    .blocked_by(self.mutation_blocker())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_commit_action(cx);
+                    })),
+            )
     }
 }

@@ -250,6 +250,7 @@ fn presentation_modules_delegate_loading_and_projection() {
         "sidebar",
         "history",
         "changes",
+        "context_menu",
         "toolbar",
         "main_pane",
         "commit_detail",

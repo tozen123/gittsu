@@ -35,7 +35,7 @@ pub use model::{
 pub use operations::{
     BranchKind, BranchSummary, CancellationToken, CommitMessage, CommitOutcome, DiffSide,
     GitOperations, HunkSelection, OperationContext, OperationProgress, ProgressSink,
-    clone_directory_name, validate_branch_name,
+    clone_directory_name, validate_branch_name, validate_commit_id, validate_gitignore_pattern,
 };
 pub use search::{DiffMatch, DiffMatches, find_in_hunks};
 pub use state::{LoadState, RepositoryState, SidebarTab};

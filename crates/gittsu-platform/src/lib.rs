@@ -385,6 +385,52 @@ pub fn normalize_display_path(path: &Path) -> PathBuf {
     }
 }
 
+/// Resolve an existing shell target on a worker. Missing files fall back to the
+/// closest existing folder within the checkout. The flag indicates file selection.
+#[must_use]
+pub fn shell_target(root: &Path, relative: &Path) -> Option<(PathBuf, bool)> {
+    if !root.is_absolute()
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let mut target = root.join(relative);
+    if !relative.as_os_str().is_empty() && target.is_file() {
+        return Some((shell_path(&target), true));
+    }
+    loop {
+        if target.is_dir() {
+            return Some((shell_path(&target), false));
+        }
+        if target == root || !target.pop() || !target.starts_with(root) {
+            return None;
+        }
+    }
+}
+
+fn shell_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if let Some(Component::Prefix(prefix)) = path.components().next()
+            && let Prefix::VerbatimUNC(server, share) = prefix.kind()
+        {
+            let mut native = std::ffi::OsString::from(r"\\");
+            native.push(server);
+            native.push(r"\");
+            native.push(share);
+            let mut result = PathBuf::from(native);
+            result.extend(path.components().skip(2));
+            return result;
+        }
+        normalize_display_path(path)
+    }
+    #[cfg(not(windows))]
+    path.to_path_buf()
+}
+
 /// Read the Windows accessibility setting. Prefer static controls if the API fails.
 #[must_use]
 pub fn reduced_motion() -> bool {
@@ -451,6 +497,53 @@ mod tests {
         assert!(paths.cache_dir().is_dir());
         assert!(paths.log_dir().is_dir());
         Ok(())
+    }
+
+    #[test]
+    fn shell_targets_select_files_and_fall_back_inside_checkout() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let dir = root.join("folder with spaces");
+        std::fs::create_dir(&dir)?;
+        let file = dir.join("file.txt");
+        std::fs::write(&file, "data")?;
+        let relative = Path::new("folder with spaces/file.txt");
+        assert_eq!(
+            shell_target(&root, relative),
+            Some((shell_path(&file), true))
+        );
+        std::fs::remove_file(&file)?;
+        assert_eq!(
+            shell_target(&root, relative),
+            Some((shell_path(&dir), false))
+        );
+        std::fs::remove_dir(&dir)?;
+        assert_eq!(
+            shell_target(&root, relative),
+            Some((shell_path(&root), false))
+        );
+        // A historical directory may now be an ordinary file. Never open it instead.
+        std::fs::write(&dir, "replacement")?;
+        assert_eq!(
+            shell_target(&root, relative),
+            Some((shell_path(&root), false))
+        );
+        assert!(shell_target(&root, Path::new("../escape")).is_none());
+        assert!(shell_target(&root, &file).is_none());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shell_uses_native_drive_and_network_paths() {
+        assert_eq!(
+            shell_path(Path::new(r"\\?\C:\repo\a.txt")),
+            Path::new(r"C:\repo\a.txt")
+        );
+        assert_eq!(
+            shell_path(Path::new(r"\\?\UNC\host\share\repo\a.txt")),
+            Path::new(r"\\host\share\repo\a.txt")
+        );
     }
 
     #[test]

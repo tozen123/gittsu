@@ -8,6 +8,12 @@ pub(super) enum HistoryLayout {
 }
 
 #[derive(Clone, Copy)]
+struct CommitRowFlags {
+    selected: bool,
+    is_head: bool,
+}
+
+#[derive(Clone, Copy)]
 struct RowSpace {
     graph: f32,
     width: f32,
@@ -80,15 +86,13 @@ impl WorkspaceView {
                         let (index, commit) = this.state.visible_commit(ix)?;
                         let graph_row =
                             graph.then(|| this.cached_commit_graph.get(index)).flatten();
-                        let is_selected = selected_id == Some(commit.id.as_str());
+                        let flags = CommitRowFlags {
+                            selected: selected_id == Some(commit.id.as_str()),
+                            is_head: index == 0
+                                || commit.refs.iter().any(|r| r.kind == CommitRefKind::Head),
+                        };
                         Some(render_commit_row(
-                            ix,
-                            commit,
-                            graph_row,
-                            space,
-                            is_selected,
-                            &theme,
-                            cx,
+                            ix, commit, graph_row, space, flags, &theme, cx,
                         ))
                     })
                     .collect()
@@ -296,12 +300,14 @@ fn render_commit_row(
     commit: &CommitSummary,
     graph_row: Option<&GraphRow>,
     space: RowSpace,
-    is_selected: bool,
+    flags: CommitRowFlags,
     theme: &Theme,
     cx: &mut Context<WorkspaceView>,
 ) -> gittsu_ui::motion::HoverRow {
     let colors = theme.colors;
     let commit_id = commit.id.clone();
+    let commit_for_menu = commit.clone();
+    let is_head = flags.is_head;
     let text_width = space.width - graph_row.map_or(0.0, |row| graph_width(row, space));
     let row = div()
         .id(("commit-row", index))
@@ -317,15 +323,23 @@ fn render_commit_row(
         .h(px(ControlMetrics::COMMIT_ROW_HEIGHT))
         .cursor_pointer()
         .on_click(cx.listener(move |view, _, _, cx| view.select_commit(&commit_id, cx)))
-        .children(graph_row.map(|row| build_graph_cell(index, row, space, is_selected, theme)))
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                window.focus(&view.focus_handle, cx);
+                view.open_commit_context_menu(commit_for_menu.clone(), is_head, event.position, cx);
+            }),
+        )
+        .children(graph_row.map(|row| build_graph_cell(index, row, space, flags.selected, theme)))
         .child(render_commit_line(
             index,
             commit,
-            is_selected,
+            flags.selected,
             text_width,
             theme,
         ));
-    let (base, over) = if is_selected {
+    let (base, over) = if flags.selected {
         (colors.surface_selected, colors.surface_selected)
     } else {
         (colors.surface, colors.surface_hover)

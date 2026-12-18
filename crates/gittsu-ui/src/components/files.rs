@@ -67,6 +67,8 @@ impl RenderOnce for StatusBadge {
     }
 }
 
+type SecondaryClickHandler = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static>;
+
 /// Shared list row for changed files, displaying prominent filename, subtle parent directory,
 /// and independent staged/unstaged badges.
 #[derive(IntoElement)]
@@ -79,6 +81,7 @@ pub struct FileRow {
     selected: bool,
     theme: Theme,
     on_click: Option<ClickHandler>,
+    on_secondary_mouse_down: Option<SecondaryClickHandler>,
     checkbox: Option<Checkbox>,
 }
 
@@ -101,6 +104,7 @@ impl FileRow {
             selected,
             theme,
             on_click: None,
+            on_secondary_mouse_down: None,
             checkbox: None,
         }
     }
@@ -133,6 +137,16 @@ impl FileRow {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_click = Some(Box::new(handler));
+        self
+    }
+
+    /// Sets the callback invoked on secondary (right) mouse button down.
+    #[must_use]
+    pub fn on_secondary_mouse_down(
+        mut self,
+        handler: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_secondary_mouse_down = Some(Box::new(handler));
         self
     }
 }
@@ -186,6 +200,11 @@ impl RenderOnce for FileRow {
 
         if let Some(handler) = self.on_click {
             row = row.on_click(move |event, window, cx| handler(event, window, cx));
+        }
+        if let Some(handler) = self.on_secondary_mouse_down {
+            row = row.on_mouse_down(gpui::MouseButton::Right, move |event, window, cx| {
+                handler(event, window, cx);
+            });
         }
 
         row.children(self.checkbox)

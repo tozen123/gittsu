@@ -430,6 +430,7 @@ fn build_workspace_services(
     WorkspaceServices {
         initial_folder: None,
         pick_folder: Some(pick_folder),
+        shell_target: Some(Arc::new(gittsu_platform::shell_target)),
         record_recent_repo,
         git_operations,
         git_version,

@@ -152,6 +152,10 @@ impl WorkspaceView {
                 Some(
                     DialogState::Clone { .. }
                         | DialogState::NewBranch { .. }
+                        | DialogState::ConfirmIgnore { .. }
+                        | DialogState::AmendCommit { .. }
+                        | DialogState::CreateTag { .. }
+                        | DialogState::ConfirmCommitAction { .. }
                         | DialogState::GitHubSignIn
                         | DialogState::ConfirmGitHubSignOut
                         | DialogState::Settings { .. }

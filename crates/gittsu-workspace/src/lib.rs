@@ -16,5 +16,5 @@ pub use actions::{
 pub use diff_viewer::DiffViewMode;
 pub use workspace::{
     FolderPickerFn, ForgeServices, OperationKind, RecentRepoRecorderFn, SettingSaverFn,
-    SettingsSection, ThemePreferenceSaverFn, WorkspaceServices, WorkspaceView,
+    SettingsSection, ShellTargetFn, ThemePreferenceSaverFn, WorkspaceServices, WorkspaceView,
 };

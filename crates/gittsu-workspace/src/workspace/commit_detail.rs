@@ -43,7 +43,31 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn commit_metadata(&self, commit: &CommitSummary) -> impl IntoElement + use<> {
+    fn file_menu(
+        &mut self,
+        index: usize,
+        event: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self
+            .active_commit_detail()
+            .and_then(|d| d.changed_files.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        cx.stop_propagation();
+        window.focus(&self.focus_handle, cx);
+        self.select_commit_file(index, cx);
+        self.open_commit_file_menu(path, event.position, cx);
+    }
+
+    fn commit_metadata(
+        &self,
+        commit: &CommitSummary,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = self.theme;
         let colors = theme.colors;
         let id = commit.id.clone();
@@ -56,6 +80,27 @@ impl WorkspaceView {
             .join("  ");
         div()
             .id("commit-metadata")
+            .debug_selector(|| "commit-metadata".into())
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+                    let Some(commit) = view.state.selected_commit_summary().cloned() else {
+                        return;
+                    };
+                    let is_head = view
+                        .state
+                        .snapshot()
+                        .and_then(|s| s.history.commits().first())
+                        .is_some_and(|head| head.id == commit.id)
+                        || commit
+                            .refs
+                            .iter()
+                            .any(|r| r.kind == gittsu_core::CommitRefKind::Head);
+                    cx.stop_propagation();
+                    window.focus(&view.focus_handle, cx);
+                    view.open_commit_context_menu(commit, is_head, event.position, cx);
+                }),
+            )
             .max_h(px(144.))
             .overflow_y_scroll()
             .flex_shrink_0()
@@ -163,7 +208,12 @@ impl WorkspaceView {
                                 )
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.select_commit_file(ix, cx);
-                                }));
+                                }))
+                                .on_secondary_mouse_down(cx.listener(
+                                    move |view, event, window, cx| {
+                                        view.file_menu(ix, event, window, cx);
+                                    },
+                                ));
                                 if let Some(status) = detail.statuses.get(ix) {
                                     let (icon, tone) = changes::file_badge(*status);
                                     row = row.unstaged_badge(icon, tone);
@@ -202,6 +252,12 @@ impl WorkspaceView {
             .child(
                 div()
                     .id("commit-file-path")
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(|view, event, window, cx| {
+                            view.file_menu(view.commit_file, event, window, cx);
+                        }),
+                    )
                     .aria_label(path.clone())
                     .debug_selector(|| "commit-file-path".to_owned())
                     .min_w_0()
@@ -255,7 +311,7 @@ impl WorkspaceView {
             .flex()
             .flex_col()
             .bg(colors.surface)
-            .child(self.commit_metadata(commit))
+            .child(self.commit_metadata(commit, cx))
             .child(
                 div()
                     .flex()

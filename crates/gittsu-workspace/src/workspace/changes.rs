@@ -233,6 +233,7 @@ fn render_change_row(
 ) -> FileRow {
     let path_for_click = change.path.clone();
     let path_for_check = change.path.clone();
+    let change_for_menu = change.clone();
     let check_state = match (change.has_staged(), change.has_unstaged()) {
         (true, false) => CheckState::Checked,
         (true, true) => CheckState::Indeterminate,
@@ -266,7 +267,14 @@ fn render_change_row(
     .on_click(cx.listener(move |view, _, window, cx| {
         window.focus(&view.focus_handle, cx);
         view.select_file(&path_for_click, cx);
-    }));
+    }))
+    .on_secondary_mouse_down(cx.listener(
+        move |view, event: &gpui::MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            window.focus(&view.focus_handle, cx);
+            view.open_change_context_menu(change_for_menu.clone(), event.position, cx);
+        },
+    ));
 
     if let Some(staged) = change.staged {
         let (icon, tone) = file_badge(staged);

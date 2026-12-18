@@ -1,4 +1,6 @@
-use super::{BranchListState, DialogState, NoticeState, OperationKind, WorkspaceView};
+use super::{
+    BranchListState, CommitTarget, DialogState, NoticeState, OperationKind, WorkspaceView,
+};
 use crate::workspace::OpenMenu;
 use gittsu_core::{BranchSummary, validate_branch_name};
 use gpui::{Context, Focusable, Window};
@@ -55,17 +57,40 @@ impl WorkspaceView {
         )
     }
 
-    /// Opens the new-branch dialog and focuses its name field.
+    /// Opens the new-branch dialog starting from `HEAD` and focuses its name field.
     pub fn open_new_branch_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_new_branch_dialog_with_base(None, window, cx);
+    }
+
+    /// Opens the new-branch dialog starting from a specific commit.
+    pub(in crate::workspace) fn open_new_branch_at_dialog(
+        &mut self,
+        commit: CommitTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_new_branch_dialog_with_base(Some(commit), window, cx);
+    }
+
+    fn open_new_branch_dialog_with_base(
+        &mut self,
+        start_point: Option<CommitTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.snapshot().is_none() || self.mutation_blocker().is_some() {
             return;
         }
-        self.open_menu = None;
+        self.close_menus(cx);
         self.inputs
             .branch_name
             .update(cx, |input, cx| input.set_text("", cx));
         self.return_focus = window.focused(cx);
-        self.dialog = Some(DialogState::NewBranch { error: None });
+        self.dialog_generation = self.dialog_generation.wrapping_add(1);
+        self.dialog = Some(DialogState::NewBranch {
+            start_point,
+            error: None,
+        });
         let focus = self.inputs.branch_name.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -73,24 +98,34 @@ impl WorkspaceView {
 
     /// Creates the branch named in the new-branch dialog and switches to it.
     pub fn create_branch_from_dialog(&mut self, cx: &mut Context<Self>) -> bool {
-        if !matches!(self.dialog, Some(DialogState::NewBranch { .. })) {
+        let Some(DialogState::NewBranch { start_point, .. }) = self.dialog.as_ref() else {
             return false;
-        }
+        };
+        let start_point = start_point.clone();
         let name = self.inputs.branch_name.read(cx).text().trim().to_owned();
         if let Err(error) = validate_branch_name(&name) {
             self.dialog = Some(DialogState::NewBranch {
+                start_point,
                 error: Some(error.user_message().into()),
             });
             cx.notify();
             return false;
         }
         self.dismiss_dialog(cx);
-        let success = NoticeState::success(format!("Created and switched to {name}"));
+        let success = match &start_point {
+            Some(commit) => {
+                NoticeState::success(format!("Created {name} from {}", commit.short_id))
+            }
+            None => NoticeState::success(format!("Created and switched to {name}")),
+        };
         self.start_repository_operation(
             OperationKind::CreateBranch,
             format!("Creating {name}"),
             Some(success),
-            move |ops, repo, ctx| ops.create_branch(repo, &name, ctx),
+            move |ops, repo, ctx| match &start_point {
+                Some(commit) => ops.create_branch_at(repo, &name, &commit.id, ctx),
+                None => ops.create_branch(repo, &name, ctx),
+            },
             cx,
         )
     }

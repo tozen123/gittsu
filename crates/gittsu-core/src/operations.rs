@@ -207,6 +207,34 @@ pub fn validate_branch_name(name: &str) -> Result<(), GitError> {
     Ok(())
 }
 
+/// Validates a Git commit SHA (7..=64 hex characters).
+///
+/// # Errors
+///
+/// Returns [`GitError::InvalidInput`] when `id` is not a valid hexadecimal object ID.
+pub fn validate_commit_id(id: &str) -> Result<(), GitError> {
+    if !(7..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(GitError::InvalidInput {
+            reason: "Invalid commit identifier.".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Validates a single-line `.gitignore` pattern.
+///
+/// # Errors
+///
+/// Returns [`GitError::InvalidInput`] when `pattern` is empty or contains line breaks.
+pub fn validate_gitignore_pattern(pattern: &str) -> Result<(), GitError> {
+    if pattern.trim().is_empty() || pattern.contains(['\r', '\n', '\0']) {
+        return Err(GitError::InvalidInput {
+            reason: "Enter a single-line .gitignore pattern.".to_owned(),
+        });
+    }
+    Ok(())
+}
+
 /// Derives the folder name `git clone` would create for `url`
 /// (`https://host/owner/repo.git` → `repo`).
 #[must_use]
@@ -440,6 +468,105 @@ pub trait GitOperations: Send + Sync {
         destination: &Path,
         ctx: &OperationContext,
     ) -> Result<PathBuf, GitError>;
+
+    /// Appends `pattern` to the repository's `.gitignore` file, creating it if needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError::InvalidInput`] for an invalid pattern or [`GitError::BackendFailure`]
+    /// if `.gitignore` cannot be updated.
+    fn add_to_gitignore(
+        &self,
+        repo: &RepositorySummary,
+        pattern: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError>;
+
+    /// Creates branch `name` pointing at commit `start_point` and switches to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError::InvalidInput`] for an invalid branch name or commit ID.
+    fn create_branch_at(
+        &self,
+        repo: &RepositorySummary,
+        name: &str,
+        start_point: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError>;
+
+    /// Amends the current `HEAD` commit with `message` (and any currently staged changes).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError::InvalidInput`] for an empty summary or a typed [`GitError`]
+    /// when Git rejects the amend.
+    fn amend_commit(
+        &self,
+        repo: &RepositorySummary,
+        message: &CommitMessage,
+        ctx: &OperationContext,
+    ) -> Result<CommitOutcome, GitError>;
+
+    /// Creates a new commit that reverts the changes introduced by `commit_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed [`GitError`] if the revert conflicts or fails.
+    fn revert_commit(
+        &self,
+        repo: &RepositorySummary,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError>;
+
+    /// Applies the changes introduced by `commit_id` onto the current branch.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed [`GitError`] if the cherry-pick conflicts or fails.
+    fn cherry_pick(
+        &self,
+        repo: &RepositorySummary,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError>;
+
+    /// Soft-resets `HEAD` to `HEAD~1`, keeping the undone commit's changes staged.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed [`GitError`] if `HEAD` has no parent or reset fails.
+    fn undo_last_commit(
+        &self,
+        repo: &RepositorySummary,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError>;
+
+    /// Creates a lightweight tag `name` at `commit_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError::InvalidInput`] for an invalid tag name or commit ID.
+    fn create_tag(
+        &self,
+        repo: &RepositorySummary,
+        name: &str,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError>;
+
+    /// Checks out `commit_id` in detached `HEAD` state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError::LocalChangesConflict`] or another typed [`GitError`].
+    fn checkout_commit(
+        &self,
+        repo: &RepositorySummary,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError>;
 }
 
 #[cfg(test)]

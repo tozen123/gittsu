@@ -561,6 +561,150 @@ impl GitOperations for CliGitOperations {
         publish_clone(&payload, &destination, existed)?;
         Ok(std::fs::canonicalize(&destination).unwrap_or(destination))
     }
+
+    fn add_to_gitignore(
+        &self,
+        repo: &RepositorySummary,
+        pattern: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        gittsu_core::validate_gitignore_pattern(pattern)?;
+        if ctx.cancel.is_cancelled() {
+            return Err(GitError::OperationCancelled);
+        }
+        let gitignore = repo.path.join(".gitignore");
+        let existing = match std::fs::read_to_string(&gitignore) {
+            Ok(content) => content,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(err) => {
+                return Err(GitError::BackendFailure {
+                    message: "Failed to read .gitignore.".to_owned(),
+                    detail: err.to_string(),
+                });
+            }
+        };
+        let entry = pattern.trim();
+        if existing.lines().any(|line| line.trim() == entry) {
+            return Ok(());
+        }
+        let mut updated = existing;
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        updated.push_str(entry);
+        updated.push('\n');
+        std::fs::write(&gitignore, updated).map_err(|err| GitError::BackendFailure {
+            message: "Failed to write .gitignore.".to_owned(),
+            detail: err.to_string(),
+        })
+    }
+
+    fn create_branch_at(
+        &self,
+        repo: &RepositorySummary,
+        name: &str,
+        start_point: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        validate_branch_name(name)?;
+        gittsu_core::validate_commit_id(start_point)?;
+        self.command("create branch", &repo.path)
+            .args(["switch", "--create", name, start_point])
+            .run(ctx)
+            .map(drop)
+    }
+
+    fn amend_commit(
+        &self,
+        repo: &RepositorySummary,
+        message: &CommitMessage,
+        ctx: &OperationContext,
+    ) -> Result<CommitOutcome, GitError> {
+        let text = message.to_message_text()?;
+        self.command("amend commit", &repo.path)
+            .args([
+                "commit",
+                "--amend",
+                "--quiet",
+                "--cleanup=whitespace",
+                "--file=-",
+            ])
+            .stdin(text.into_bytes())
+            .run(ctx)?;
+        let short_id = self
+            .command("amend commit", &repo.path)
+            .args(["rev-parse", "--short", "HEAD"])
+            .run(ctx)
+            .ok()
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap_or_default();
+        Ok(CommitOutcome { short_id })
+    }
+
+    fn revert_commit(
+        &self,
+        repo: &RepositorySummary,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        gittsu_core::validate_commit_id(commit_id)?;
+        self.command("revert commit", &repo.path)
+            .args(["revert", "--no-edit", commit_id])
+            .run(ctx)
+            .map(drop)
+    }
+
+    fn cherry_pick(
+        &self,
+        repo: &RepositorySummary,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        gittsu_core::validate_commit_id(commit_id)?;
+        self.command("cherry-pick", &repo.path)
+            .args(["cherry-pick", commit_id])
+            .run(ctx)
+            .map(drop)
+    }
+
+    fn undo_last_commit(
+        &self,
+        repo: &RepositorySummary,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        self.command("undo commit", &repo.path)
+            .args(["reset", "--soft", "HEAD~1"])
+            .run(ctx)
+            .map(drop)
+    }
+
+    fn create_tag(
+        &self,
+        repo: &RepositorySummary,
+        name: &str,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        validate_branch_name(name)?;
+        gittsu_core::validate_commit_id(commit_id)?;
+        self.command("create tag", &repo.path)
+            .args(["tag", "--", name, commit_id])
+            .run(ctx)
+            .map(drop)
+    }
+
+    fn checkout_commit(
+        &self,
+        repo: &RepositorySummary,
+        commit_id: &str,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        gittsu_core::validate_commit_id(commit_id)?;
+        self.command("checkout commit", &repo.path)
+            .args(["switch", "--detach", commit_id])
+            .run(ctx)
+            .map(drop)
+    }
 }
 
 fn detached_head(operation: &str) -> GitError {

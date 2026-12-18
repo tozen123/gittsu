@@ -68,6 +68,13 @@ pub(super) const fn activity_verb_for_operation(kind: OperationKind) -> &'static
         OperationKind::Pull => "Pulled",
         OperationKind::Push => "Pushed",
         OperationKind::Clone => "Cloned",
+        OperationKind::Ignore => "Updated .gitignore",
+        OperationKind::AmendCommit => "Amended",
+        OperationKind::RevertCommit => "Reverted",
+        OperationKind::CherryPick => "Cherry-picked",
+        OperationKind::UndoCommit => "Undid commit",
+        OperationKind::CreateTag => "Tagged",
+        OperationKind::CheckoutCommit => "Checked out",
     }
 }
 

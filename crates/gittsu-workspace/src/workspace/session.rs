@@ -135,6 +135,11 @@ impl WorkspaceView {
         let mut stops = Vec::new();
         match dialog {
             DialogState::NewBranch { .. } => stops.push(self.inputs.branch_name.focus_handle(cx)),
+            DialogState::AmendCommit { .. } => {
+                stops.push(self.inputs.amend_summary.focus_handle(cx));
+                stops.push(self.inputs.amend_description.focus_handle(cx));
+            }
+            DialogState::CreateTag { .. } => stops.push(self.inputs.tag_name.focus_handle(cx)),
             DialogState::Clone { .. } if !self.is_operation_running() => {
                 stops.extend(self.github_filter_focus(cx));
                 stops.push(self.inputs.clone_url.focus_handle(cx));
