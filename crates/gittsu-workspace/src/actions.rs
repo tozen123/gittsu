@@ -25,6 +25,8 @@ actions!(
         ToggleTheme,
         /// Toggle between unified and split diff presentation modes.
         ToggleDiffView,
+        /// Open the application settings dialog.
+        OpenSettings,
         /// Open a local Git repository via the native folder picker.
         OpenRepository,
         /// Commit the staged changes with the entered message.
@@ -33,8 +35,24 @@ actions!(
         NewBranch,
         /// Clone a remote repository.
         CloneRepository,
+        /// Clear the focused list filter, or leave the field when it is already empty.
+        ClearFilter,
+        /// Open the find bar over the diff, or focus it when it is open.
+        FindInDiff,
+        /// Go to the next match in the diff.
+        FindNext,
+        /// Go to the previous match in the diff.
+        FindPrevious,
+        /// Close the find bar and return focus to the diff.
+        CloseFind,
     ]
 );
+
+/// Key context of a sidebar list filter field.
+pub const LIST_FILTER_CONTEXT: &str = "ListFilter";
+
+/// Key context of the diff find bar.
+pub const FIND_BAR_CONTEXT: &str = "FindBar";
 
 /// Returns the Windows keyboard shortcuts for the workspace actions.
 #[must_use]
@@ -43,6 +61,7 @@ pub fn default_keybindings() -> Vec<KeyBinding> {
         ("ctrl-1", "ctrl-2", "ctrl-r", "ctrl-shift-t", "ctrl-o");
     let (commit_key, branch_key, clone_key, diff_view_key) =
         ("ctrl-enter", "ctrl-shift-n", "ctrl-shift-o", "ctrl-shift-d");
+    let (filter, find) = (Some(LIST_FILTER_CONTEXT), Some(FIND_BAR_CONTEXT));
 
     vec![
         KeyBinding::new(changes_key, ShowChanges, Some("Workspace")),
@@ -55,9 +74,16 @@ pub fn default_keybindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-tab", FocusPreviousControl, Some("Workspace")),
         KeyBinding::new(theme_key, ToggleTheme, Some("Workspace")),
         KeyBinding::new(diff_view_key, ToggleDiffView, Some("Workspace")),
+        KeyBinding::new("ctrl-,", OpenSettings, Some("Workspace")),
         KeyBinding::new(open_key, OpenRepository, Some("Workspace")),
         KeyBinding::new(commit_key, CommitChanges, Some("Workspace")),
         KeyBinding::new(branch_key, NewBranch, Some("Workspace")),
         KeyBinding::new(clone_key, CloneRepository, Some("Workspace")),
+        KeyBinding::new("ctrl-f", FindInDiff, Some("Workspace")),
+        KeyBinding::new("f3", FindNext, Some("Workspace")),
+        KeyBinding::new("shift-f3", FindPrevious, Some("Workspace")),
+        KeyBinding::new("escape", ClearFilter, filter),
+        KeyBinding::new("escape", CloseFind, find),
+        KeyBinding::new("shift-enter", FindPrevious, find),
     ]
 }

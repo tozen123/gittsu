@@ -7,7 +7,7 @@ Mandatory rules for all AI-assisted development sessions in this repository.
 1. Read this file (`AGENTS.md`).
 2. Read the relevant documentation in `docs/` (`ARCHITECTURE.md`, `CODING_STANDARDS.md`, `GIT_BACKEND.md`, `DESIGN_SYSTEM.md`, `TESTING_STRATEGY.md`).
 3. Inspect existing code and module boundaries before adding new files or types.
-4. Understand the Cargo workspace dependency graph (`gittsu-app` -> `gittsu-workspace` / `gittsu-git` / `gittsu-platform` / `gittsu-ui` / `gittsu-core`).
+4. Understand the Cargo workspace dependency graph (`gittsu-app` -> `gittsu-workspace` / `gittsu-git` / `gittsu-github` / `gittsu-platform` / `gittsu-ui` / `gittsu-core`).
 5. Preserve any unrelated user changes in the working tree.
 
 ## During Implementation
@@ -15,6 +15,7 @@ Mandatory rules for all AI-assisted development sessions in this repository.
 - **Respect crate boundaries:**
   - `gittsu-core` has zero dependency on GPUI, `gix`, filesystem I/O, subprocesses, or other gittsu crates.
   - `gittsu-git` depends only on `gittsu-core` and has no GPUI dependency.
+  - `gittsu-github` depends only on `gittsu-core`, `ureq` and `serde_json`, and has no GPUI or Git dependency.
   - `gittsu-platform` has no GPUI or Git logic.
   - `gittsu-ui` is presentation-only and does not depend on `gittsu-git`, `gittsu-workspace`, or `gittsu-app`.
   - `gittsu-workspace` depends on `gittsu-core`, `gittsu-ui`, and `gpui`; it accepts `GitBackend` via dependency injection and never depends on `gittsu-git`.

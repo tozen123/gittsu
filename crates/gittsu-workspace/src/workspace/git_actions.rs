@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use gittsu_core::{
     BranchSummary, CancellationToken, FileChange, GitError, GitOperations, OperationContext,
-    OperationProgress, RepositoryId, RepositorySummary,
+    OperationProgress, RepositoryId, RepositorySummary, SidebarTab,
 };
 use gittsu_ui::{NoticeTone, TextInput, TextInputEvent, Theme};
 use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Window};
@@ -131,6 +131,14 @@ pub(super) enum DialogState {
         /// `true` once the user typed a destination (stop deriving it from the URL).
         path_edited: bool,
     },
+    /// GitHub device-flow sign-in. Its progress lives in the GitHub state.
+    GitHubSignIn,
+    /// Confirm signing out of GitHub and removing the saved token.
+    ConfirmGitHubSignOut,
+    /// Two-pane application settings modal.
+    Settings {
+        section: super::settings::SettingsSection,
+    },
 }
 
 /// Branch list shown in the branch dropdown.
@@ -148,6 +156,10 @@ pub(super) struct WorkspaceInputs {
     pub(super) branch_name: Entity<TextInput>,
     pub(super) clone_url: Entity<TextInput>,
     pub(super) clone_path: Entity<TextInput>,
+    pub(super) changes_filter: Entity<TextInput>,
+    pub(super) history_filter: Entity<TextInput>,
+    pub(super) find_query: Entity<TextInput>,
+    pub(super) github_filter: Entity<TextInput>,
 }
 
 impl WorkspaceInputs {
@@ -166,6 +178,12 @@ impl WorkspaceInputs {
                 TextInput::new(*theme, cx).placeholder("https://github.com/owner/repository.git")
             }),
             clone_path: cx.new(|cx| TextInput::new(*theme, cx).placeholder("Local folder")),
+            changes_filter: cx.new(|cx| TextInput::new(*theme, cx).placeholder("Filter files")),
+            history_filter: cx
+                .new(|cx| TextInput::new(*theme, cx).placeholder("Filter subject, author or SHA")),
+            find_query: cx.new(|cx| TextInput::new(*theme, cx).placeholder("Find in diff")),
+            github_filter: cx
+                .new(|cx| TextInput::new(*theme, cx).placeholder("Filter by name or description")),
         }
     }
 
@@ -211,6 +229,22 @@ impl WorkspaceInputs {
                     TextInputEvent::Changed => this.on_clone_path_changed(cx),
                 },
             ),
+            cx.subscribe(&self.changes_filter, |this, _, _: &TextInputEvent, cx| {
+                this.on_filter_edited(SidebarTab::Changes, cx);
+            }),
+            cx.subscribe(&self.history_filter, |this, _, _: &TextInputEvent, cx| {
+                this.on_filter_edited(SidebarTab::History, cx);
+            }),
+            cx.subscribe(
+                &self.find_query,
+                |this, _, event: &TextInputEvent, cx| match event {
+                    TextInputEvent::Submit => this.find_step(true, cx),
+                    TextInputEvent::Changed => this.refresh_find(cx),
+                },
+            ),
+            cx.subscribe(&self.github_filter, |this, _, _: &TextInputEvent, cx| {
+                this.refilter_github_repositories(cx);
+            }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.system_appearance = super::mode_for_appearance(window.appearance());
                 this.apply_theme(cx);
@@ -218,13 +252,17 @@ impl WorkspaceInputs {
         ]
     }
 
-    pub(super) fn all(&self) -> [&Entity<TextInput>; 5] {
+    pub(super) fn all(&self) -> [&Entity<TextInput>; 9] {
         [
             &self.commit_summary,
             &self.commit_description,
             &self.branch_name,
             &self.clone_url,
             &self.clone_path,
+            &self.changes_filter,
+            &self.history_filter,
+            &self.find_query,
+            &self.github_filter,
         ]
     }
 }

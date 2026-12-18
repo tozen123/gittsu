@@ -24,14 +24,45 @@ Compare baseline and candidate release builds on the same machine, display scale
 2. Count snapshots and selected diff loads after startup for idle, an ignored burst exceeding 256 paths, 50 saves to an unrelated file and 50 selected-file rewrites. Record event loss and time to the final accepted content. Require no idle scans or reads for proven ignored output, no redundant diff for proven unrelated saves and fresh content after relevant changes. Report conservative fallback reads separately.
 3. Scroll the visible Changes list through 10,000 files, History through 200 commits and both diff modes through a large contiguous insertion and 10,000 fragmented hunks. Repeat the same input sequence and duration per build. Verify a non-default row remains selectable after scrolling. Record frame count, median and p95 frame intervals and frames exceeding the display interval using a desktop profiler. Separate initial projection and mode-switch cost from steady scrolling. Report unmeasured cases explicitly. Startup callbacks and projection microbenchmarks cannot establish scrolling FPS.
 
+### 0.5.0 Windows measurements, December 18, 2026
+
+The 0.5.0 working tree based on `afd6760` ran on the same i5-13420H laptop with Rust 1.100.1. The release executable measured 14,763,008 bytes, up 143,360 bytes from 0.4.2 for syntax highlighting, filters and find. Five hidden launches per size used `./scripts/smoke.ps1 -Hidden -LiveChanges -DelayMs 7000 -Files 500` and `-Files 10000`. Every launch recorded exactly two snapshots after 50 external writes.
+
+| Files | First accepted snapshot, median (range) | Sampled working set | CPU time over approximately one second |
+| ---: | ---: | ---: | ---: |
+| 500 | 453 ms (389–538) | 71.2–71.3 MiB | 0 ms |
+| 10,000 | 2,093 ms (1,815–4,093) | 72.9–73.1 MiB | 0–15.6 ms |
+
+One visible launch of each size gave these callbacks:
+
+| Files | First workspace frame | Snapshot accepted | First repository frame | Working set |
+| ---: | ---: | ---: | ---: | ---: |
+| 500 | 1,236 ms | 1,274 ms | 1,281 ms | 76.0 MiB |
+| 10,000 | 747 ms | 905 ms | 907 ms | 78.1 MiB |
+
+The 500-file hidden median now meets the 500 ms target, but the 10,000-file case and both visible launches miss it. Startup phase logging shows where the time goes. Set `RUST_LOG=gittsu_git=debug,gittsu_workspace=debug` to log `snapshot phases` (open, review, branch, status, recheck and history), `load worker phases` (discover, watch, snapshot and graph) and the UI-thread acceptance time. Profiling 10,000-file launches with these logs gave the following results:
+
+- Status took 50–100 ms on an idle machine. Earlier 220–560 ms samples coincided with other system load. An isolated `gix` status probe took 25–45 ms warm.
+- Accepting the snapshot on the UI thread took under 10 ms.
+- Window creation and the first frame took 360–1,333 ms. This comes before any repository work and dominates visible startup.
+- The repository load now starts on a worker immediately, without waiting for the foreground executor to poll it. This brought acceptance to about 80–95 ms after the first frame, a small gain.
+
+Three visible launches on the gittsu repository itself used an isolated profile. The snapshot took 43–83 ms on the worker, of which history took 23–51 ms and status 11–16 ms. Acceptance followed the first frame by 39–83 ms, but the first frame took 675–2,173 ms. In an earlier batch, one launch logged only its workspace frame before exiting. Three repeat launches with exit codes captured all succeeded, so that launch was not investigated further.
+
+The hidden 10,000-file runs start straight after the script writes the fixture. Windows file scanning of the new files is a likely cause of their slower status, but this was not isolated. Window creation belongs to GPUI and the graphics driver. It needs desktop profiling before any claim of a faster interactive window.
+
+### 0.6 GitHub integration size, December 18, 2026
+
+Adding the GitHub client, native TLS and Credential Manager storage brought the release executable to 15,400,448 bytes (14.69 MiB), 637,440 bytes more than 0.5.0 and still under the 25 MB budget. A single hidden 500-file launch with the new binary accepted its first snapshot after 770 ms, with a 71.4 MiB working set and 0 ms CPU in the one-second sample. That one run is slower than the five-run 0.5.0 range above and is not a measured regression. The isolated smoke profile never creates the GitHub services, and a signed-out session makes no GitHub request, so startup does no extra network work.
+
 ### 0.4.2 Windows measurements, December 17, 2026
 
 The 0.4.2 working tree based on `676a22c` ran on Windows 11 Home with an i5-13420H, Intel UHD Graphics and Rust 1.100.1. The release executable measured 14,619,648 bytes. After compilation finished, five warm process launches per size used fresh isolated profiles and untracked files. Run `./scripts/smoke.ps1 -Hidden -LiveChanges -DelayMs 7000 -Files 500` and repeat with `-Files 10000`. Fixture creation precedes the timer. Every launch recorded exactly two snapshots including startup after 50 writes to one new file.
 
 | Files | First accepted snapshot, median (range) | Sampled working set | CPU time over approximately one second |
 | ---: | ---: | ---: | ---: |
-| 500 | 553 ms (439?843) | 71.1?71.2 MiB | 0?15.6 ms |
-| 10,000 | 1,872 ms (731?2,548) | 73.0?73.6 MiB | 0?31.3 ms |
+| 500 | 553 ms (439–843) | 71.1–71.2 MiB | 0–15.6 ms |
+| 10,000 | 1,872 ms (731–2,548) | 73.0–73.6 MiB | 0–31.3 ms |
 
 Both medians exceed 500 ms. Snapshot acceptance and visible interactivity are separate milestones. The earlier hidden baseline failed its frame requirement and lacked an acceptance timestamp. No comparable cold-start, visible-window or GPU timing was collected, so these samples cannot establish a speedup or confirm the interactive startup budget.
 
@@ -111,6 +142,24 @@ Windows x64 release example, December 2026. The timings include index constructi
 | 10,000 short hunks | 8,746 ns | 1,103,800 ns |
 
 With compact History rows, median preparation for 200 commits took 50,170 ns at one lane, 87,577 ns at eight lanes and 151,950 ns at 32 lanes. Compact and Full graph share this geometry. Unchanged shared history reuses the accepted graph. Split preparation scans the lines once on demand, storing a header and contiguous runs rather than an entry for each line. Alternating edits can still require memory proportional to the number of lines.
+
+### Syntax index preparation, December 18, 2026
+
+Run `cargo run --release -p gittsu-app --example diff_projection --locked`. Building the per-line lexer state for a single hunk of generated Rust took a median of 4.50 ms for 10,000 lines (range 4.27–6.76 ms) and 89.4 ms for 200,000 lines (range 86.3–187.1 ms), over the example's samples on the machine above. Building state no longer allocates tokens; the first version measured 7.91 ms and 162.7 ms. The timings exclude Git reads and text shaping. Diffs over 2,000 lines are indexed on a worker and render plain until the index is accepted. Each visible row then tokenizes one line, which is bounded by the 4 KiB per-line limit.
+
+### Find and filter preparation, December 18, 2026
+
+The same example measures find on a worker and list filtering on the UI thread. These are single-machine medians with the ranges in brackets.
+
+| Input | Median |
+| --- | ---: |
+| Find, 10,000 Rust lines, no match | 0.68 ms (0.64–0.75) |
+| Find, 200,000 Rust lines, no match | 41.8 ms (23.1–62.1) |
+| Find, 200,000 lines with a match on every line, stops at 10,000 | 1.53 ms (0.36–1.90) |
+| Find, 10,000 short hunks, 10,000 matches | 0.35 ms (0.10–0.63) |
+| Path filter over 10,000 paths | 1.04 ms (0.68–1.38) |
+
+A filter keystroke recomputes the shown indices once, well inside one 60 Hz frame for 10,000 files. History filters scan at most the 200 loaded commits. Find never runs on the UI thread. Each visible row looks up its matches by binary search.
 
 ### Windows release smoke after the history changes
 

@@ -19,6 +19,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 gittsu-core.workspace = true
 gittsu-git.workspace = true
+gittsu-github.workspace = true
 gittsu-platform.workspace = true
 gittsu-ui.workspace = true
 gittsu-workspace.workspace = true

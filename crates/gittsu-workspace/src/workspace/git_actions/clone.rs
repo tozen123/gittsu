@@ -27,6 +27,7 @@ impl WorkspaceView {
             error: None,
             path_edited: false,
         });
+        self.reset_github_picker(cx);
         let focus = self.inputs.clone_url.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();

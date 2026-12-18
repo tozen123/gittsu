@@ -1,5 +1,9 @@
 //! Native operating system directory resolution, folder picker dialogs, and
-//! persistence of recent repositories and user settings for gittsu.
+//! persistence of recent repositories and user settings, and secret storage for gittsu.
+
+mod credentials;
+
+pub use credentials::{CredentialError, SecretStore};
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

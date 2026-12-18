@@ -79,6 +79,23 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// Discard button in the Changes header: every file with unstaged changes, or only the
+    /// shown files while a filter is active.
+    pub fn discard_visible(&mut self, cx: &mut Context<Self>) {
+        if self.state.file_filter().is_none() {
+            self.request_discard(None, cx);
+            return;
+        }
+        let paths: Vec<PathBuf> = self
+            .state
+            .visible_files()
+            .map(|change| change.path.clone())
+            .collect();
+        if !paths.is_empty() {
+            self.request_discard(Some(&paths), cx);
+        }
+    }
+
     /// Discards only a fully reviewed selection from the current snapshot.
     pub fn confirm_discard(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(DialogState::ConfirmDiscard {

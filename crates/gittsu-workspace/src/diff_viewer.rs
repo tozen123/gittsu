@@ -33,11 +33,13 @@ impl DiffViewMode {
 }
 
 mod split;
+mod text;
 mod unified;
 pub(crate) use split::index_split_hunks;
 pub use split::{
     SplitDiffCell, SplitDiffRow, SplitDiffRows, build_split_diff_rows, render_split_diff_row,
 };
+pub use text::{LineDecor, Mark};
 pub use unified::{DiffRow, DiffRows, flatten_diff_rows, render_diff_row};
 fn format_line_number(number: Option<u32>) -> SharedString {
     match number {

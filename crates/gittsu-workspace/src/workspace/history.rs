@@ -70,17 +70,16 @@ impl WorkspaceView {
             "commit-history-list",
             count,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                let Some(snapshot) = this.state.snapshot() else {
-                    return Vec::new();
-                };
-                let commits = snapshot.history.commits();
                 let selected_id = this.state.selected_commit();
                 let theme = this.theme;
+                // Lanes cannot be drawn faithfully for a subset of commits.
+                let graph = this.state.commit_filter().is_none();
 
                 range
                     .filter_map(|ix| {
-                        let commit = commits.get(ix)?;
-                        let graph_row = this.cached_commit_graph.get(ix);
+                        let (index, commit) = this.state.visible_commit(ix)?;
+                        let graph_row =
+                            graph.then(|| this.cached_commit_graph.get(index)).flatten();
                         let is_selected = selected_id == Some(commit.id.as_str());
                         Some(render_commit_row(
                             ix,
@@ -102,13 +101,19 @@ impl WorkspaceView {
 
     fn render_history_rows(
         &self,
-        count: usize,
+        loaded: usize,
         reason: Option<String>,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = self.theme;
+        let filtered = self.state.commit_filter().is_some();
+        let count = self.state.visible_commit_count();
         let available = self.sidebar_width - 1.0;
-        let natural = CommitGraphCell::column_width(self.cached_commit_graph.max_lanes());
+        let natural = if filtered {
+            0.0
+        } else {
+            CommitGraphCell::column_width(self.cached_commit_graph.max_lanes())
+        };
         // Clip between lane centers so the last visible node stays intact.
         let pitch = gittsu_ui::GRAPH_LANE_WIDTH;
         let padding = gittsu_ui::GRAPH_PADDING_X;
@@ -130,6 +135,16 @@ impl WorkspaceView {
             .size_full()
             .flex()
             .flex_col()
+            .child(self.render_list_filter(SidebarTab::History, cx))
+            .when(filtered, |el| {
+                el.child(self.render_filter_note(
+                    "history-filter-note",
+                    format!(
+                        "{count} of {loaded} loaded commit{}. The graph is hidden while filtering.",
+                        if loaded == 1 { "" } else { "s" }
+                    ),
+                ))
+            })
             .when(reason.is_some() || wide, |el| {
                 el.child(
                     div()
@@ -170,7 +185,14 @@ impl WorkspaceView {
                         }),
                 )
             })
-            .child(
+            .when(count == 0, |el| {
+                el.child(EmptyState::new(
+                    "No matching commits",
+                    "No loaded commit subject, author or ID matches the filter. Press Escape in the filter to clear it.",
+                    theme,
+                ))
+            })
+            .when(count > 0, |el| el.child(
                 div()
                     .id(if full {
                         "history-expanded"
@@ -183,7 +205,7 @@ impl WorkspaceView {
                     .w_full()
                     .overflow_x_scroll()
                     .child(list),
-            )
+            ))
     }
 }
 

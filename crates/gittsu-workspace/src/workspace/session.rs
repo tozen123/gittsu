@@ -12,6 +12,8 @@ pub(super) struct Sessions {
     restored: Option<((u64, u64), (u64, u64))>,
     pub(super) notices: HashMap<RepositoryId, NoticeState>,
     pub(super) activities: HashMap<RepositoryId, StatusActivity>,
+    // Changed-file and history filter text.
+    filters: HashMap<RepositoryId, (String, String)>,
 }
 
 impl WorkspaceView {
@@ -76,6 +78,10 @@ impl WorkspaceView {
             self.sessions
                 .drafts
                 .insert(old.clone(), (message, self.draft_revision(cx)));
+            let filters = self.filter_texts(cx);
+            if filters != (String::new(), String::new()) {
+                self.sessions.filters.insert(old.clone(), filters);
+            }
             if let Some(notice) = self.notice.take() {
                 self.sessions.notices.insert(old.clone(), notice);
             }
@@ -86,6 +92,8 @@ impl WorkspaceView {
         let (draft, revision) = self.sessions.drafts.remove(&id).unwrap_or_default();
         self.set_draft(draft, cx);
         self.sessions.restored = Some((self.input_revision(cx), revision));
+        let filters = self.sessions.filters.remove(&id).unwrap_or_default();
+        self.restore_filters(filters, cx);
         self.notice = self.sessions.notices.remove(&id);
         self.last_activity = self.sessions.activities.remove(&id);
         if self.last_activity.is_some() {
@@ -128,12 +136,14 @@ impl WorkspaceView {
         match dialog {
             DialogState::NewBranch { .. } => stops.push(self.inputs.branch_name.focus_handle(cx)),
             DialogState::Clone { .. } if !self.is_operation_running() => {
+                stops.extend(self.github_filter_focus(cx));
                 stops.push(self.inputs.clone_url.focus_handle(cx));
                 stops.push(self.inputs.clone_path.focus_handle(cx));
                 if self.services.pick_folder.is_some() {
                     stops.push(self.choose_focus.clone());
                 }
             }
+            DialogState::GitHubSignIn => stops.push(self.choose_focus.clone()),
             _ => {}
         }
         stops.push(self.cancel_focus.clone());

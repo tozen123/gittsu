@@ -26,8 +26,10 @@ Apply the selected file, tab or diff mode immediately. A moving indicator must n
 | Ctrl+Shift+N | New branch |
 | Ctrl+Shift+T | Toggle light and dark |
 | Ctrl+Shift+D | Toggle Unified and Split diff views |
+| Ctrl+F | Find in the displayed diff |
+| Enter or F3 / Shift+Enter or Shift+F3 | Next / previous find match |
 | Tab / Shift+Tab | Move focus within the active context |
-| Escape | Dismiss a dialog or menu, or clear selection |
+| Escape | Dismiss a dialog or menu, close the find bar, clear a list filter, or clear selection |
 
 See [design system](DESIGN_SYSTEM.md) for component states, spacing, typography and theme tokens.
 

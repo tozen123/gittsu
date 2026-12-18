@@ -3,6 +3,10 @@
 //!
 //! Compiled only when `cfg(test)` or the `test-support` feature is enabled.
 
+mod forge;
+
+pub use forge::{ForgeCall, MemoryCredentialStore, MockForgeClient};
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,7 +15,8 @@ use crate::{
     BranchInfo, BranchKind, BranchSummary, CommitDetail, CommitHistory, CommitMessage,
     CommitOutcome, CommitRef, CommitRefKind, CommitSummary, DiffHunk, DiffLine, DiffLineKind,
     DiffSide, FileChange, FileDiff, FileStatus, GitBackend, GitError, GitOperations, HunkSelection,
-    OperationContext, OperationProgress, RepositoryId, RepositorySnapshot, RepositorySummary,
+    OperationContext, OperationProgress, RemoteInfo, RepositoryId, RepositorySnapshot,
+    RepositorySummary,
 };
 
 /// Deterministic in-memory implementation of [`GitBackend`] for automated tests.
@@ -20,6 +25,7 @@ pub struct MockGitBackend {
     repositories: Vec<RepositorySummary>,
     snapshots: HashMap<RepositoryId, Result<RepositorySnapshot, GitError>>,
     branches: HashMap<RepositoryId, Vec<BranchSummary>>,
+    remotes: HashMap<RepositoryId, Vec<RemoteInfo>>,
 }
 
 impl MockGitBackend {
@@ -31,6 +37,7 @@ impl MockGitBackend {
             repositories: Vec::new(),
             snapshots: HashMap::new(),
             branches: HashMap::new(),
+            remotes: HashMap::new(),
         };
 
         backend.insert_snapshot(build_active_fixture());
@@ -65,6 +72,11 @@ impl MockGitBackend {
     /// Sets the branch list returned for `repo` by [`GitBackend::load_branches`].
     pub fn set_branches(&mut self, repo: &RepositoryId, branches: Vec<BranchSummary>) {
         self.branches.insert(repo.clone(), branches);
+    }
+
+    /// Sets the remotes returned for `repo` by [`GitBackend::load_remotes`].
+    pub fn set_remotes(&mut self, repo: &RepositoryId, remotes: Vec<RemoteInfo>) {
+        self.remotes.insert(repo.clone(), remotes);
     }
 
     /// Returns the ordered list of available test repositories.
@@ -112,6 +124,11 @@ impl GitBackend for MockGitBackend {
         } else {
             Ok(FileDiff::unified(Arc::from(Vec::new())))
         }
+    }
+
+    fn load_remotes(&self, summary: &RepositorySummary) -> Result<Vec<RemoteInfo>, GitError> {
+        self.load_snapshot(summary)?;
+        Ok(self.remotes.get(&summary.id).cloned().unwrap_or_default())
     }
 
     fn load_branches(&self, summary: &RepositorySummary) -> Result<Vec<BranchSummary>, GitError> {

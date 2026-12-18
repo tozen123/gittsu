@@ -44,10 +44,14 @@ fn normal_dependencies_by_crate() -> HashMap<String, HashSet<String>> {
 fn enforces_strict_workspace_dependency_boundaries() {
     let deps = normal_dependencies_by_crate();
 
-    let allowed: [(&str, &[&str]); 6] = [
+    let allowed: [(&str, &[&str]); 7] = [
         ("gittsu-core", &[]),
         ("gittsu-git", &["gittsu-core", "gix", "notify"]),
-        ("gittsu-platform", &[]),
+        ("gittsu-github", &["gittsu-core", "ureq", "serde_json"]),
+        (
+            "gittsu-platform",
+            &["keyring-core", "windows-native-keyring-store"],
+        ),
         ("gittsu-ui", &["gpui"]),
         ("gittsu-workspace", &["gittsu-core", "gittsu-ui", "gpui"]),
         (
@@ -55,6 +59,7 @@ fn enforces_strict_workspace_dependency_boundaries() {
             &[
                 "gittsu-core",
                 "gittsu-git",
+                "gittsu-github",
                 "gittsu-platform",
                 "gittsu-ui",
                 "gittsu-workspace",
@@ -72,7 +77,17 @@ fn enforces_strict_workspace_dependency_boundaries() {
         for dep in deps.get(name).expect("missing workspace crate") {
             if deps.contains_key(dep)
                 || dep.starts_with("gittsu-")
-                || matches!(dep.as_str(), "gix" | "gpui" | "gpui_platform" | "notify")
+                || matches!(
+                    dep.as_str(),
+                    "gix"
+                        | "gpui"
+                        | "gpui_platform"
+                        | "notify"
+                        | "ureq"
+                        | "serde_json"
+                        | "keyring-core"
+                        | "windows-native-keyring-store"
+                )
             {
                 assert!(
                     approved.contains(&dep.as_str()),
@@ -89,6 +104,7 @@ fn all_workspace_crates_inherit_workspace_lints() {
     let crates = [
         "gittsu-core",
         "gittsu-git",
+        "gittsu-github",
         "gittsu-platform",
         "gittsu-ui",
         "gittsu-workspace",
@@ -203,6 +219,7 @@ fn subprocess_execution_stays_isolated_outside_core_ui_workspace_and_platform() 
     let root = workspace_root();
     for crate_name in [
         "gittsu-core",
+        "gittsu-github",
         "gittsu-ui",
         "gittsu-workspace",
         "gittsu-platform",
@@ -237,6 +254,8 @@ fn presentation_modules_delegate_loading_and_projection() {
         "main_pane",
         "commit_detail",
         "overlays",
+        "settings",
+        "github/render",
     ] {
         let file = src.join(format!("{module}.rs"));
         let source = fs::read_to_string(file).expect("read pane");
@@ -294,6 +313,54 @@ fn presentation_keeps_root_typography_and_finite_motion() {
                     path.display()
                 );
             }
+        }
+    }
+}
+
+fn text_sources(dir: &Path, sources: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("read directory") {
+        let path = entry.expect("directory entry").path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if path.is_dir() {
+            if !matches!(name, "target" | ".git" | "assets") {
+                text_sources(&path, sources);
+            }
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext == "rs" || ext == "md" || ext == "toml")
+        {
+            sources.push(path);
+        }
+    }
+}
+
+/// UTF-8 text decoded as Windows-1252 and saved again turns `…` into a run starting with
+/// U+00C3 U+00A2, and lossy conversion leaves U+FFFD. Both have reached the UI and the docs before.
+#[test]
+fn sources_and_docs_contain_no_mojibake() {
+    let root = workspace_root();
+    let mut sources = vec![root.join("README.md"), root.join("AGENTS.md")];
+    text_sources(&root.join("crates"), &mut sources);
+    text_sources(&root.join("docs"), &mut sources);
+    // Built from escapes so this file does not match itself.
+    let markers = [
+        "\u{00C3}\u{00A2}",
+        "\u{00E2}\u{20AC}",
+        "\u{00C2}\u{00A0}",
+        "\u{FFFD}",
+    ];
+    for path in sources {
+        let text = fs::read_to_string(&path).expect("source must be UTF-8");
+        for marker in markers {
+            assert!(
+                !text.contains(marker),
+                "{} contains mis-encoded text ({:?})",
+                path.display(),
+                marker
+            );
         }
     }
 }

@@ -99,6 +99,20 @@ icon_set![
     Undo2 => "undo-2",
     /// Informational notices.
     Info => "info",
+    /// Filter and find fields.
+    Search => "search",
+    /// Pull request badge and Create Pull Request.
+    GitPullRequest => "git-pull-request",
+    /// Opens a page in the browser.
+    ExternalLink => "external-link",
+    /// Copies text to the clipboard.
+    Copy => "copy",
+    /// Sign in to an account.
+    LogIn => "log-in",
+    /// Sign out of an account.
+    LogOut => "log-out",
+    /// Checks still running on GitHub. Static, unlike the loader.
+    CircleDashed => "circle-dashed",
 ];
 
 impl Icon {

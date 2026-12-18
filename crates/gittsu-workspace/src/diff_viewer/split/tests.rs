@@ -122,3 +122,48 @@ fn diff_view_mode_toggles_between_unified_and_split() {
     assert_eq!(DiffViewMode::Unified.toggled(), DiffViewMode::Split);
     assert_eq!(DiffViewMode::Split.toggled(), DiffViewMode::Unified);
 }
+
+#[test]
+fn row_of_inverts_line_positions_on_both_sides_and_layouts() {
+    use DiffLineKind::{Added, Context, Removed};
+    let hunk = |lines: &[(DiffLineKind, &str)]| DiffHunk {
+        header: "@@".to_owned(),
+        lines: lines
+            .iter()
+            .map(|(kind, text)| line(*kind, None, None, text))
+            .collect::<Vec<_>>()
+            .into(),
+    };
+    let diff = FileDiff::unified(Arc::from([
+        hunk(&[
+            (Context, "a"),
+            (Removed, "b"),
+            (Removed, "c"),
+            (Added, "B"),
+            (Context, "d"),
+        ]),
+        hunk(&[(Added, "e"), (Added, "f"), (Context, "g")]),
+    ]));
+    let split = build_split_diff_rows(&diff);
+    let unified = crate::diff_viewer::flatten_diff_rows(&diff);
+    let FileDiff::Unified { hunks, .. } = &diff else {
+        return;
+    };
+    for (h, data) in hunks.iter().enumerate() {
+        for l in 0..data.lines.len() {
+            let row = split.row_of(h, l).expect("split row");
+            let (left, right) = split.line_positions(row);
+            assert!(
+                left == Some((h, l)) || right == Some((h, l)),
+                "split {h}:{l}"
+            );
+            let row = unified.row_of(h, l).expect("unified row");
+            assert_eq!(unified.line_position(row), Some((h, l)));
+        }
+        assert_eq!(split.row_of(h, data.lines.len()), None);
+        assert_eq!(unified.row_of(h, data.lines.len()), None);
+    }
+    // Removed "b" and added "B" share a row.
+    assert_eq!(split.row_of(0, 1), split.row_of(0, 3));
+    assert_eq!(split.row_of(2, 0), None);
+}

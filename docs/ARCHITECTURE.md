@@ -7,11 +7,13 @@ gittsu is structured as a modular Rust 2024 Cargo workspace (resolver 3) with st
 ```text
 gittsu-app (composition root, binary `gittsu`)
 ├── gittsu-workspace (GPUI views, entities, task orchestration)
-│   ├── gittsu-core (domain models, state transitions, GitBackend and GitOperations traits)
+│   ├── gittsu-core (domain models, state transitions, GitBackend, GitOperations and forge traits)
 │   └── gittsu-ui (theme tokens, reusable GPUI primitives)
 ├── gittsu-git (gix GitBackend reads + system git CLI GitOperations mutations)
 │   └── gittsu-core
-├── gittsu-platform (OS directories, folder picker, recent repositories, settings)
+├── gittsu-github (blocking GitHub REST and OAuth device-flow ForgeClient)
+│   └── gittsu-core
+├── gittsu-platform (OS directories, folder picker, recent repositories, settings, Credential Manager)
 ├── gittsu-core
 └── gittsu-ui
 ```
@@ -20,12 +22,13 @@ gittsu-app (composition root, binary `gittsu`)
 
 | Crate | Type | Responsibility | Forbidden Dependencies |
 | --- | --- | --- | --- |
-| `gittsu-core` | Library | Domain models (`RepositoryId`, `RepositorySummary`, `RepositorySnapshot`, `BranchInfo`, `BranchSummary`, `CommitSummary`, `FileStatus`, `FileChange`, `DiffSide`, `HunkSelection`, `CommitMessage`, `DiffHunk`, `GitError`), the `GitBackend` (reads) and `GitOperations` (mutations) traits, `CancellationToken` / `OperationProgress`, pure `RepositoryState` transitions, and feature-gated `MockGitBackend` / `MockGitOperations`. | `gpui`, `gix`, filesystem I/O, network, subprocesses, other gittsu crates |
+| `gittsu-core` | Library | Domain models (`RepositoryId`, `RepositorySummary`, `RepositorySnapshot`, `BranchInfo`, `BranchSummary`, `CommitSummary`, `FileStatus`, `FileChange`, `DiffSide`, `HunkSelection`, `CommitMessage`, `DiffHunk`, `GitError`), the `GitBackend` (reads) and `GitOperations` (mutations) traits, `CancellationToken` / `OperationProgress`, pure `RepositoryState` transitions, the `forge` contracts (`GitHubRepo` and remote-URL mapping, `ForgeClient`, `CredentialStore`, redacted `AccessToken`), and feature-gated `MockGitBackend` / `MockGitOperations` / `MockForgeClient`. | `gpui`, `gix`, filesystem I/O, network, subprocesses, other gittsu crates |
 | `gittsu-git` | Library | `GixGitBackend`: discovery, status, byte-exact diffs (clean-filtered), history, and branch lists via `gix`. `CliGitOperations`: every mutation through the system `git` executable, with progress parsing, cancellation, and error classification. The only crate allowed to spawn processes. | `gpui`, `gittsu-platform`, `gittsu-ui`, `gittsu-workspace`, `gittsu-app` |
-| `gittsu-platform` | Library | Native OS interactions: application directories, folder picker, recent repositories, the `SettingsStore` (theme preference), and the default clone folder. | `gpui`, `gix` and all other workspace crates |
+| `gittsu-github` | Library | `GitHubClient`: OAuth device flow, account, repository list, branch pull request and combined checks over `ureq` with native TLS (Schannel). Tracks the rate limit and refuses requests until reset, revalidates responses with `ETag`, and keeps tokens out of errors and `Debug`. | `gpui`, `gix`, subprocesses and every workspace crate except `gittsu-core` |
+| `gittsu-platform` | Library | Native OS interactions: application directories, folder picker, recent repositories, the `SettingsStore` (theme preference), the default clone folder, and `SecretStore` over Windows Credential Manager for the GitHub token. | `gpui`, `gix` and all other workspace crates |
 | `gittsu-ui` | Library | Centralized design tokens (`Theme`, `ThemeColors`, `ThemePreference`, `Spacing`, `Typography`), stateless `RenderOnce` components (`Button`, `IconButton`, `Checkbox`, `Dialog`, `Notice`, `ProgressBar`, `SegmentedControl`, `StatusBadge`, `FileRow`, `EmptyState`, `LoadingState`, `ErrorState`), and the stateful `TextInput` entity. | All other workspace crates, `gix`, filesystem I/O |
-| `gittsu-workspace` | Library | Application GPUI entities (`WorkspaceView`), repository session management, Changes/History views, virtualized diff viewer with hunk actions, commit panel, branch menu, dialogs, toolbar, keyboard actions, and background task lifecycle. Receives `Arc<dyn GitBackend>` and `Option<Arc<dyn GitOperations>>` via dependency injection. | `gittsu-git`, `gittsu-platform`, `gittsu-app`, `gix` |
-| `gittsu-app` | Binary + Library | Composition root: CLI argument parsing, `tracing` initialization, platform paths, Git detection, concrete backend construction, settings persistence, GPUI `application()` startup, keybinding registration, window creation, and clean shutdown. | Nothing may depend on `gittsu-app` |
+| `gittsu-workspace` | Library | Application GPUI entities (`WorkspaceView`), repository session management, Changes/History views, virtualized diff viewer with hunk actions, commit panel, branch menu, dialogs, toolbar, keyboard actions, and background task lifecycle. Receives `Arc<dyn GitBackend>`, `Option<Arc<dyn GitOperations>>` and optional `ForgeServices` via dependency injection. | `gittsu-git`, `gittsu-github`, `gittsu-platform`, `gittsu-app`, `gix` |
+| `gittsu-app` | Binary + Library | Composition root: CLI argument parsing, `tracing` initialization, platform paths, Git detection, concrete backend construction, the GitHub client and Credential Manager adapter when a client ID is configured, settings persistence, GPUI `application()` startup, keybinding registration, window creation, and clean shutdown. | Nothing may depend on `gittsu-app` |
 
 ## Ownership and boundaries
 
@@ -41,6 +44,8 @@ The composition root constructs `Arc<dyn GitBackend>` for reads and an optional 
 | `gittsu-ui` | Control families under `components/` and text selection, composition and edit revisions in `text_input.rs` | GPUI handle or element |
 | `gittsu-git` | Read policy, history cache, exact review identities, command policy, subprocess lifetime and diagnostics | One backend or command. Keep command construction separate from pipe handling |
 | `gittsu-platform` | Native paths, dialogs and serialized replacement of settings and recents | Per-user files, shared by application windows |
+| `workspace/github.rs` and `workspace/github/` | Account state, device-flow dialog, the active branch's GitHub link and pull request, clone picker list | Account, link and list generations plus the repository and branch key |
+| `gittsu-github` | Rate-limit window and `ETag` cache keyed by URL and token fingerprint | One client per application |
 
 ## Motion ownership
 
@@ -64,7 +69,7 @@ A folder picker captures the navigation generation and originating repository. S
 - `gittsu-git/src/watch.rs` owns native subscriptions, bounded event batching, Git exclusions and teardown. Register on the load worker after discovering the root and before reading the first snapshot. Dropping the handle only requests shutdown. Native cleanup stays on the worker.
 - `workspace/live.rs` owns the active listener and a single pending refresh. It compares repository identity and subscription generation separately from snapshot generation. An event observed before the latest read started is already covered even when the debounce delay delivers it later.
 - `workspace/loading.rs` shares one path for automatic, post-operation and manual reads. A busy read or write keeps at most one follow-up. Switching repositories drops the old listener. Preserve the selected immutable commit detail on refresh, and reload working files unless the automatic refresh excludes the selected path and rename source and the snapshot confirms unchanged file state, branch and commit review.
-- Automatic updates invalidate discard confirmations and wait for branch and clone dialogs to close. They do not impersonate manual refresh activity. See [watcher constraints](GIT_BACKEND.md#live-local-changes).
+- Automatic updates invalidate discard confirmations and wait for branch, clone and GitHub sign-in dialogs to close. They do not impersonate manual refresh activity. See [watcher constraints](GIT_BACKEND.md#live-local-changes).
 
 ## Write lifecycle
 
@@ -83,6 +88,10 @@ A reviewed hunk uses a content digest and Git's index lock. Discard rechecks the
 - `workspace/sidebar.rs` owns the available space and tab switch. `changes.rs` owns file rows and the commit panel. `history.rs` owns the history viewport, graph presentation and badges. `commit_detail.rs` owns the inspector and file selection. The Git adapter prepares per-file previews with shared immutable lines. Changing files reuses the detail, invalidates the old split projection and uses the selected hunks for both layouts. Both virtual lists need a definite viewport after headers and notices take their share.
 - `gittsu-git` orders visible commits and supplies partial-history reasons. The snapshot worker builds the pure core graph, reusing it only for the same repository and shared history allocation. Publish the snapshot and geometry together after checking identity and generation.
 - `diff_viewer/unified.rs` indexes hunk starts. `diff_viewer/split.rs` indexes contiguous context and edit ranges. The workspace starts split preparation on demand, outside render. Accept it only for the same repository, diff generation and shared hunk allocation. Reuse the result across mode toggles and invalidate it when the source changes.
+- `gittsu-core::syntax` is a pure line lexer for 21 languages. `SyntaxIndex` stores only the lexer state at the start of each hunk line, tracking the old and new sides separately so block comments and multiline strings carry across lines. The workspace builds it when the selected hunks change: synchronously up to 2,000 lines, otherwise on a worker accepted only for the same repository, diff generation and shared hunk allocation. Visible rows tokenize their own text from the stored state, so no tokens are retained for off-screen lines.
+- `gittsu-core::filter` and `RepositoryState` own list filtering. The state keeps the indices that pass each filter, counts for the shown files, and keyboard navigation over shown rows only. It recomputes them when a snapshot or filter changes, never per frame. `workspace/filters.rs` owns the fields and keeps their text per repository session.
+- `gittsu-core::search` finds matches in shared diff hunks. `workspace/find.rs` runs it on a worker for each query and accepts the result only for the same find generation, diff generation, repository and hunk allocation. A changed diff drops results at once and searches again. Visible rows look up their matches by line, and `diff_viewer/text.rs` merges them with syntax tokens into non-overlapping highlights.
+- `workspace/github.rs` maps the active branch to GitHub after a snapshot is accepted. A worker reads the remotes through `GitBackend::load_remotes` and picks the push remote, then `origin`, then the only GitHub remote. Only when signed in, and only for a named branch on a GitHub remote, the same worker asks for the open pull request and its combined checks. Results apply only for the same link generation, repository and branch key. Live refreshes of the same branch reuse the result. A manual refresh or an account change looks again. After a restore that could not reach GitHub, a manual refresh also asks for the account login. A rejected token signs out and removes it from Credential Manager. Browser links need no sign-in, only the mapped remote.
 - `toolbar.rs` displays the snapshot sync action, measured count and in-flight progress. `status_bar.rs` owns repository activity, relative timestamps and expandable operation feedback. Session changes preserve results per repository. `main_pane.rs` owns both diff layout controls.
 
 ## Resource boundaries

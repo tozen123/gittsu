@@ -3,6 +3,8 @@
 #[cfg(not(windows))]
 compile_error!("gittsu currently targets Windows only.");
 
+mod github;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -191,17 +193,25 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
 
     let repositories = load_initial_repositories(recent_store.as_deref());
     let backend: Arc<dyn GitBackend> = Arc::new(GixGitBackend::new());
-    let git_operations = detection
+    let (git_operations, git_version) = detection
         .recv_timeout(std::time::Duration::from_secs(2))
         .unwrap_or_else(|_| {
             tracing::warn!("Git detection did not finish in time. Continuing read-only");
-            None
+            (None, None)
         });
-    let mut services = build_workspace_services(recent_store, settings_store, git_operations);
+    let mut services =
+        build_workspace_services(recent_store, settings_store, git_operations, git_version);
     services.initial_folder.clone_from(&config.local_path);
+    // Isolated smoke profiles never read or change the user's GitHub sign-in.
+    let isolated =
+        config.smoke_exit_ms.is_some() && std::env::var_os("GITTSU_SMOKE_HOME").is_some();
+    if !isolated {
+        services.forge = github::services();
+    }
 
     tracing::info!(
         repository_count = repositories.len(),
+        github = services.forge.is_some(),
         "launching gittsu native window"
     );
 
@@ -334,15 +344,19 @@ fn summary_from_path(path: &Path) -> RepositorySummary {
 
 /// Settings key holding the persisted [`ThemePreference`].
 const THEME_SETTING_KEY: &str = "theme";
+const DIFF_VIEW_SETTING_KEY: &str = "diff_view";
+const SYNTAX_SETTING_KEY: &str = "syntax_highlighting";
+const CLONE_DIR_SETTING_KEY: &str = "default_clone_dir";
 
 /// Finds a usable system Git for mutations; `None` keeps gittsu read-only.
-fn detect_git_operations() -> Option<Arc<dyn GitOperations>> {
+fn detect_git_operations() -> (Option<Arc<dyn GitOperations>>, Option<String>) {
     if let Ok(ops) = CliGitOperations::detect() {
+        let version = ops.executable().version().to_owned();
         tracing::info!("system Git detected, staging, commits and sync enabled");
-        Some(Arc::new(ops))
+        (Some(Arc::new(ops)), Some(version))
     } else {
         tracing::warn!("system Git unavailable, running read-only");
-        None
+        (None, None)
     }
 }
 
@@ -365,6 +379,7 @@ fn build_workspace_services(
     store: Option<Arc<RecentRepositoriesStore>>,
     settings: Option<Arc<SettingsStore>>,
     git_operations: Option<Arc<dyn GitOperations>>,
+    git_version: Option<String>,
 ) -> WorkspaceServices {
     let pick_folder = Arc::new(|initial_dir: Option<&Path>| pick_repository_folder(initial_dir));
     let record_recent_repo = store.map(|recent_store| {
@@ -376,12 +391,40 @@ fn build_workspace_services(
     });
 
     let theme_preference = load_theme_preference(settings.as_deref());
-    let save_theme_preference = settings.map(|settings| {
+    let diff_view_mode = settings
+        .as_deref()
+        .and_then(|s| s.get(DIFF_VIEW_SETTING_KEY).ok().flatten())
+        .map_or(gittsu_workspace::DiffViewMode::Unified, |val| {
+            if val == "split" {
+                gittsu_workspace::DiffViewMode::Split
+            } else {
+                gittsu_workspace::DiffViewMode::Unified
+            }
+        });
+    let syntax_highlighting = settings
+        .as_deref()
+        .and_then(|s| s.get(SYNTAX_SETTING_KEY).ok().flatten())
+        .is_none_or(|val| val != "false");
+    let default_clone_dir = settings
+        .as_deref()
+        .and_then(|s| s.get(CLONE_DIR_SETTING_KEY).ok().flatten())
+        .filter(|val| !val.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(default_clone_directory);
+
+    let save_theme_preference = settings.clone().map(|settings| {
         Arc::new(move |preference: ThemePreference| {
             if settings.set(THEME_SETTING_KEY, preference.key()).is_err() {
                 tracing::warn!("failed to persist theme preference");
             }
         }) as Arc<dyn Fn(ThemePreference) + Send + Sync>
+    });
+    let save_setting = settings.map(|settings| {
+        Arc::new(move |key: &str, value: &str| {
+            if settings.set(key, value).is_err() {
+                tracing::warn!("failed to persist user setting");
+            }
+        }) as gittsu_workspace::SettingSaverFn
     });
 
     WorkspaceServices {
@@ -389,9 +432,14 @@ fn build_workspace_services(
         pick_folder: Some(pick_folder),
         record_recent_repo,
         git_operations,
-        default_clone_dir: default_clone_directory(),
+        git_version,
+        default_clone_dir,
         theme_preference,
         save_theme_preference,
+        diff_view_mode,
+        syntax_highlighting,
+        save_setting,
+        forge: None,
     }
 }
 

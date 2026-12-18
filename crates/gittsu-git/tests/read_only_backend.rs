@@ -12,6 +12,7 @@ use std::process::Command;
 
 use gittsu_core::{
     BranchState, CommitHistory, DiffLineKind, DiffSide, FileDiff, FileStatus, GitBackend, GitError,
+    github_repo_for,
 };
 use gittsu_git::GixGitBackend;
 use tempfile::TempDir;
@@ -116,6 +117,52 @@ fn discovers_repository_from_root_and_subdirectory() -> Result<(), GitError> {
 
     assert_eq!(from_root.path, from_sub.path);
     assert_eq!(from_root.id, from_sub.id);
+    Ok(())
+}
+
+#[test]
+fn lists_remote_fetch_urls_without_touching_configuration() -> Result<(), GitError> {
+    let repo = TempRepo::init();
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(repo.path())?;
+    assert_eq!(backend.load_remotes(&summary)?, Vec::new());
+
+    repo.git(&["remote", "add", "origin", "https://github.com/me/fork.git"]);
+    repo.git(&[
+        "remote",
+        "add",
+        "upstream",
+        "git@github.com:org/project.git",
+    ]);
+    repo.git(&[
+        "remote",
+        "add",
+        "mirror",
+        "https://gitlab.com/org/project.git",
+    ]);
+    let config = fs::read(repo.path().join(".git/config")).expect("read config");
+
+    let remotes = backend.load_remotes(&summary)?;
+    let listed: Vec<(&str, &str)> = remotes
+        .iter()
+        .map(|remote| (remote.name.as_str(), remote.fetch_url.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("mirror", "https://gitlab.com/org/project.git"),
+            ("origin", "https://github.com/me/fork.git"),
+            ("upstream", "git@github.com:org/project.git"),
+        ]
+    );
+    assert_eq!(
+        github_repo_for(&remotes, Some("upstream")).map(|repo| repo.slug()),
+        Some("org/project".to_owned())
+    );
+    assert_eq!(
+        fs::read(repo.path().join(".git/config")).expect("reread config"),
+        config
+    );
     Ok(())
 }
 

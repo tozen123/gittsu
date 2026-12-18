@@ -742,7 +742,8 @@ impl RepositorySnapshot {
     }
 }
 
-/// Formats a repository-relative path with forward slashes for consistent UI presentation.
+/// Formats a path with forward slashes for consistent UI presentation, stripping Windows
+/// verbatim prefixes (`\\?\` and `\\?\UNC\`) that `std::fs::canonicalize` adds.
 ///
 /// This function is strictly for display strings; path identity must always use [`Path`] / [`PathBuf`].
 #[must_use]
@@ -754,7 +755,17 @@ pub fn format_display_path(path: &Path) -> String {
             .escape_ascii()
             .to_string();
     };
-    text.replace('\\', "/")
+    let normalized = text.replace('\\', "/");
+    if let Some(unc) = normalized
+        .strip_prefix("//?/UNC/")
+        .or_else(|| normalized.strip_prefix("//?/unc/"))
+    {
+        format!("//{unc}")
+    } else if let Some(stripped) = normalized.strip_prefix("//?/") {
+        stripped.to_owned()
+    } else {
+        normalized
+    }
 }
 
 #[cfg(test)]
@@ -820,5 +831,21 @@ mod tests {
     fn upstream_remote_name_uses_first_segment_or_whole_name() {
         assert_eq!(upstream_remote_name("origin/feat/x"), "origin");
         assert_eq!(upstream_remote_name("origin"), "origin");
+    }
+
+    #[test]
+    fn format_display_path_strips_windows_verbatim_prefixes() {
+        assert_eq!(
+            format_display_path(Path::new(r"\\?\C:\Users\dev\gittsu")),
+            "C:/Users/dev/gittsu"
+        );
+        assert_eq!(
+            format_display_path(Path::new(r"\\?\UNC\server\share\repo")),
+            "//server/share/repo"
+        );
+        assert_eq!(
+            format_display_path(Path::new(r"src\workspace\toolbar.rs")),
+            "src/workspace/toolbar.rs"
+        );
     }
 }

@@ -1,9 +1,13 @@
 mod changes;
+mod filters;
+mod find;
+mod github;
 mod history;
 mod live;
 mod loading;
 mod navigation;
 mod operations;
+mod syntax;
 
 use std::path::PathBuf;
 use std::sync::Mutex;

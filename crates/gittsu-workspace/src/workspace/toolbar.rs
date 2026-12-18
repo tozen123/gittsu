@@ -24,11 +24,27 @@ impl WorkspaceView {
             .child(self.render_toolbar_utilities(cx))
     }
 
+    /// Display name shown in the toolbar's Current Repository section (`owner/repo` when
+    /// mapped to GitHub, otherwise the local repository folder name).
+    #[must_use]
+    pub fn displayed_repository_name(&self) -> String {
+        self.active_github_link()
+            .and_then(|link| link.repo.as_ref())
+            .map(gittsu_core::GitHubRepo::slug)
+            .or_else(|| {
+                self.active_repo_id
+                    .as_ref()
+                    .and_then(|id| self.github.repo_slugs.get(id))
+                    .map(ToString::to_string)
+            })
+            .unwrap_or_else(|| {
+                self.active_repository()
+                    .map_or_else(|| "Open a repository".to_owned(), |repo| repo.name.clone())
+            })
+    }
+
     fn render_repo_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let title: SharedString = self.active_repository().map_or_else(
-            || "Open a repository".into(),
-            |repo| repo.name.clone().into(),
-        );
+        let title: SharedString = self.displayed_repository_name().into();
 
         ToolbarSection::new(
             "toolbar-repo-selector",
@@ -282,6 +298,7 @@ impl WorkspaceView {
             .items_center()
             .gap(px(Spacing::SM))
             .px(px(Spacing::MD))
+            .children(self.render_pull_request_badge(cx))
             .when(
                 self.active_repository().is_some() && !self.git_operations_available(),
                 |this| this.child(StatusBadge::new("Read-only", StatusTone::Muted, theme)),
@@ -378,11 +395,17 @@ impl WorkspaceView {
             .children(self.repositories.iter().enumerate().map(|(idx, repo)| {
                 let is_active = active_id == Some(&repo.id);
                 let repo_id = repo.id.clone();
+                let display_name: SharedString = self
+                    .github
+                    .repo_slugs
+                    .get(&repo.id)
+                    .cloned()
+                    .unwrap_or_else(|| repo.name.clone().into());
                 let path_display = gittsu_core::model::format_display_path(&repo.path);
 
                 let row = div()
                     .id(("repo-menu-item", idx))
-                    .aria_label(format!("{}, {path_display}", repo.name))
+                    .aria_label(format!("{display_name}, {path_display}"))
                     .debug_selector(move || format!("repo-menu-item-{idx}"))
                     .flex()
                     .items_center()
@@ -409,7 +432,7 @@ impl WorkspaceView {
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .whitespace_nowrap()
-                                    .child(repo.name.clone()),
+                                    .child(display_name),
                             )
                             .child(
                                 div()
@@ -548,13 +571,20 @@ impl WorkspaceView {
                         this.open_repository_dialog(cx);
                     })),
             )
+            .children(self.render_github_menu_items(cx))
             .child(
-                Button::new("app-menu-settings", "Settings", theme)
+                Button::new("app-menu-settings", "Settings…", theme)
                     .leading_icon(Icon::Settings)
                     .variant(ButtonVariant::Subtle)
                     .full_width()
-                    .disabled(true)
-                    .disabled_reason("Settings are unavailable in this version"),
+                    .blocked_by(
+                        self.dialog
+                            .is_some()
+                            .then_some("Close the open dialog first"),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings_dialog(window, cx);
+                    })),
             )
             .with_animation("app-entry", motion::reveal(motion::SNAPPY), |el, t| {
                 el.opacity(0.94 + 0.06 * t)

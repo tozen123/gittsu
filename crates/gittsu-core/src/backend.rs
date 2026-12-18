@@ -25,8 +25,8 @@ pub type ChangeSignal = Arc<dyn Fn(ChangeHint) + Send + Sync>;
 pub type RepositoryWatch = Box<dyn Send>;
 
 use crate::{
-    BranchSummary, CommitDetail, DiffSide, FileChange, FileDiff, GitError, RepositorySnapshot,
-    RepositorySummary,
+    BranchSummary, CommitDetail, DiffSide, FileChange, FileDiff, GitError, RemoteInfo,
+    RepositorySnapshot, RepositorySummary,
 };
 
 /// Object-safe, thread-safe contract for read-only repository inspection.
@@ -86,6 +86,16 @@ pub trait GitBackend: Send + Sync {
     ///
     /// Returns a typed [`GitError`] if references cannot be read.
     fn load_branches(&self, summary: &RepositorySummary) -> Result<Vec<BranchSummary>, GitError>;
+
+    /// Lists configured remotes with their fetch URLs. Reads configuration only and never
+    /// contacts a remote. URLs can carry credentials, so callers must not log them.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed [`GitError`] if the repository configuration cannot be read.
+    fn load_remotes(&self, _summary: &RepositorySummary) -> Result<Vec<RemoteInfo>, GitError> {
+        Ok(Vec::new())
+    }
 
     /// Loads changed file paths and unified diff hunks for a specific commit in `summary`.
     ///

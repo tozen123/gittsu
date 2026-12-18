@@ -6,6 +6,7 @@ use gittsu_ui::{ControlMetrics, Spacing, Theme};
 use gpui::{Div, SharedString, div, prelude::*, px};
 
 use super::format_line_number;
+use super::text::{LineDecor, line_text};
 /// Visible row rendered inside the virtualized unified diff `uniform_list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffRow {
@@ -54,9 +55,7 @@ impl DiffRows {
         self.count == 0
     }
 
-    /// Materializes a single row by binary search over hunk offsets.
-    #[must_use]
-    pub fn get(&self, index: usize) -> Option<DiffRow> {
+    fn locate(&self, index: usize) -> Option<(usize, usize)> {
         if index >= self.count {
             return None;
         }
@@ -64,8 +63,28 @@ impl DiffRows {
             .starts
             .partition_point(|&start| start <= index)
             .checked_sub(1)?;
+        Some((hunk_index, index - self.starts[hunk_index]))
+    }
+
+    /// Row showing line `line` of hunk `hunk`.
+    #[must_use]
+    pub fn row_of(&self, hunk: usize, line: usize) -> Option<usize> {
+        let start = *self.starts.get(hunk)?;
+        (line < self.hunks.get(hunk)?.lines.len()).then_some(start + 1 + line)
+    }
+
+    /// Hunk and line index of a line row. Hunk headers have no line position.
+    #[must_use]
+    pub fn line_position(&self, index: usize) -> Option<(usize, usize)> {
+        let (hunk, offset) = self.locate(index)?;
+        offset.checked_sub(1).map(|line| (hunk, line))
+    }
+
+    /// Materializes a single row by binary search over hunk offsets.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<DiffRow> {
+        let (hunk_index, offset) = self.locate(index)?;
         let hunk = self.hunks.get(hunk_index)?;
-        let offset = index - self.starts[hunk_index];
         if offset == 0 {
             return Some(DiffRow::HunkHeader {
                 header: hunk.header.clone().into(),
@@ -105,8 +124,16 @@ pub fn flatten_diff_rows(diff: &FileDiff) -> DiffRows {
 }
 
 /// Renders a single virtualized [`DiffRow`] using centralized [`Theme`] tokens.
+///
+/// With syntax tokens in `decor`, line text uses the primary text color with syntax colors,
+/// and the background and sigil carry the change kind. Find matches are drawn on top.
 #[must_use]
-pub fn render_diff_row(index: usize, row: &DiffRow, theme: &Theme) -> gpui::Stateful<Div> {
+pub fn render_diff_row(
+    index: usize,
+    row: &DiffRow,
+    theme: &Theme,
+    decor: LineDecor<'_>,
+) -> gpui::Stateful<Div> {
     let colors = theme.colors;
     let typography = theme.typography;
 
@@ -192,9 +219,13 @@ pub fn render_diff_row(index: usize, row: &DiffRow, theme: &Theme) -> gpui::Stat
                     div()
                         .flex_1()
                         .pr(px(Spacing::LG))
-                        .text_color(text_color)
+                        .text_color(if decor.has_syntax() {
+                            colors.text_primary
+                        } else {
+                            text_color
+                        })
                         .whitespace_nowrap()
-                        .child(content.clone()),
+                        .child(line_text(content, decor, theme)),
                 )
         }
     }

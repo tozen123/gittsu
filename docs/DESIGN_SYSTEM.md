@@ -22,7 +22,7 @@ The header follows the familiar desktop Git client layout: full-height, two-line
 | Repository selector | Current sidebar width (default `310px`); follows the sidebar when it is resized | `Current repository` | Repository name | Dropdown caret; opens the recent-repository popover anchored directly beneath it. Scroll the recents independently so Open Repository stays visible even at the 20-entry limit |
 | Branch selector | `TOOLBAR_SECTION_WIDTH` (`210px`) | `Current branch` | Branch / unborn / detached label | Dropdown caret; opens the branch menu (local and remote branches, `New Branch…`) |
 | Sync call to action | `TOOLBAR_SECTION_WIDTH` (`210px`) | Context description (for example `Check for remote changes`, `2 commits ahead`), or the live progress phase and percent while running | `Publish branch`, `Fetch origin`, `Pull origin`, or `Push origin` | Derived from `BranchInfo::sync_action()`; runs the operation. While any operation runs it shows progress and a cancel button appears |
-| Utilities (right) | content | - | - | `Read-only` badge (only when Git is unavailable), refresh button with busy state, and the hamburger (`Menu`) button |
+| Utilities (right) | content | - | - | Pull request badge (signed in to GitHub, open pull request for the branch), `Read-only` badge (only when Git is unavailable), refresh button with busy state, and the hamburger (`Menu`) button |
 
 All sections use the shared `ToolbarSection` component. The open section is highlighted with the `surface` tone and a `2px` accent bar along its bottom edge. Sync actions follow the usual flow: **publish** when nothing tracks the branch, **pull** when behind (pull wins when the branch has diverged), **push** when only ahead, otherwise **fetch**. Show a compact count pill for measured outgoing or incoming commits. The action icon gives the direction. Omit the pill for zero, unknown or capped counts. Keep file staging independent from commit divergence.
 
@@ -33,6 +33,7 @@ The hamburger button opens a right-aligned popover that holds app-level settings
 - **Appearance:** `System` (monitor), `Light` (sun), and `Dark` (moon) radio items. The active preference is tinted `surface_selected` and marked with a check. `System` follows the OS appearance live. The choice is saved in the app data folder. `Ctrl+Shift+T` switches between explicit Light and Dark.
 - **Clone Repository…** (`Ctrl+Shift+O`).
 - **Open Repository…** (`Ctrl+O`).
+- **GitHub** (only when a client ID is configured): `Sign in to GitHub…` (log-in icon) while signed out, `Checking sign-in…` while the saved token is confirmed, or `Signed in as <login>` with `Sign Out` (log-out icon).
 - **Settings:** visible but disabled, reserving the place for future application settings.
 
 Any open menu closes on `Escape`, on choosing an item, or on a click anywhere outside it (a transparent backdrop under the popover).
@@ -86,6 +87,12 @@ All interface icons are SVG files embedded in the executable and served to GPUI 
 | `CircleCheck` | `circle-check` | Success notice |
 | `Undo2` | `undo-2` | Reserved for undo actions |
 | `Info` | `info` | Informational notice |
+| `Search` | `search` | Filter and find fields |
+| `GitPullRequest` | `git-pull-request` | Pull request badge, Open and Create Pull Request |
+| `ExternalLink` | `external-link` | Open on GitHub, Open GitHub in the sign-in dialog |
+| `Copy` | `copy` | Copy the sign-in code |
+| `LogIn` / `LogOut` | `log-in` / `log-out` | Sign in to GitHub / Sign Out |
+| `CircleDashed` | `circle-dashed` | Checks still running. Static, unlike the loader |
 
 To add an icon: copy the Lucide SVG into `crates/gittsu-ui/assets/icons/`, replace `currentColor` with `black`, and add a variant to the `icon_set!` list in `icons.rs`. A unit test checks that every variant is embedded, served, and mask-ready. Only draw a custom SVG (24×24, 2px stroke, round caps and joins, to match) when Lucide has no suitable icon.
 
@@ -133,6 +140,13 @@ Switching modes keeps the resolved font family (`Theme::with_font_family`).
 | `diff_removed_foreground` | `#E69187` | `#9E342A` | Foreground text and `-` sigil for removed diff lines |
 | `diff_hunk_background` | `#23211E` | `#ECE8DF` | Warm neutral banner for unified diff hunk headers (`@@ ... @@`) |
 | `diff_line_number` | `#B0AEA5` | `#5C5A54` | Dual-gutter old/new line numbers |
+| `syntax_keyword` | `#C9A2F2` | `#6F3FB0` | Keywords and language constants in diff code |
+| `syntax_type` | `#73C2DD` | `#17698A` | Built-in and capitalized type names, markup tags and data keys |
+| `syntax_string` | `#E2C27F` | `#805400` | String and character literals |
+| `syntax_number` | `#EFA5C8` | `#A33A70` | Numeric literals |
+| `syntax_comment` | `#A3A096` | `#636159` | Comments and preprocessor lines |
+| `syntax_function` | `#E9B07A` | `#944612` | Called or declared function names |
+| `find_match` | `#4D4220` | `#EBCB6A` | Fill behind a find match; its text uses `text_primary`. The current match uses `accent` with `accent_foreground` |
 | `selection` | `#3BB4DB` at 35% | `#3BB4DB` at 28% | Selected text inside `TextInput` |
 | `overlay` | `#000000` at 60% | `#1E1D1A` at 35% | Scrim behind dialogs |
 
@@ -195,6 +209,7 @@ Use tonal surfaces and 1 px hairlines. Avoid glows, gradient borders, translucen
 - `LoadingState` (calm non-blocking progress notice)
 - `ErrorState` (plain-language error summary, expandable technical details, recovery actions)
 - `FieldFrame` (warm-bordered read-only field frame)
+- `PullRequestBadge` (compact toolbar pill with the pull request icon, `#number`, a `Draft` marker and a check icon: `circle-check` in `diff_added_foreground` for passed, `circle-alert` in `diff_removed_foreground` for failed, `circle-dashed` in `text_secondary` for running, nothing without checks. The accessible label spells out the state, and both check colors keep 3:1 against the header surfaces)
 
 ## Diff Visualization
 
@@ -204,6 +219,7 @@ Unified diff layout designed for long reading sessions:
 - Virtualized rows (`uniform_list`) for hunk headers (`@@ -a,b +c,d @@`) and diff lines, indexing hunk offsets once and formatting only visible rows.
 - Fixed-width old/new line number gutters, `+`/`-`/` ` change sign column, and content in the single application font (monospaced, so columns align) with horizontal scroll support.
 - Dedicated states for binary files, large files, clean changesets, no selection, unavailable real diffs, loading, and errors.
+- Syntax highlighting for the selected file's language, detected from its path. Highlighted code uses `text_primary` with `syntax_*` token colors, and the line background and `+`/`-` sigil keep the added or removed meaning. Unknown languages, lines over 4 KiB and diffs whose index is still being prepared fall back to the existing added/removed foreground, so text is never hidden while highlighting loads. Every syntax token keeps at least 4.5:1 contrast against `surface`, `diff_added_background` and `diff_removed_background` in both themes.
 
 ## Design Trade-offs
 
@@ -225,6 +241,20 @@ Compact mode limits the graph to 40% of the sidebar and clips between lanes. A c
 Keep the subject, message, author, UTC date, commit ID and abbreviated parents above the file list. **Copy SHA** copies the full commit ID. The metadata area scrolls at 144 px so long messages leave the files and diff usable. Show at most four parent IDs and a count for any others.
 
 The summary strip shows the changed path count and line totals. Mark partial previews and first-parent comparisons. Allocate 28% of the detail area to a virtualized file list, bounded to 132–320 px. Each row shows the filename, directory and change icon. Highlight the selection. The adjoining diff header contains its path, additions, deletions and Unified/Split control. History has no staging or discard controls.
+
+## Filters and find
+
+A search field heads the Changes and History lists. Matching ignores case and keeps Git's order. The Changes filter matches the repository-relative path and treats `\` and `/` alike. While it is active the header reads `N of M files shown`, and the checkbox, its label and Discard act on the shown files only. The History filter matches subject, author or a commit ID prefix of at least four hexadecimal characters within the loaded commits. It hides the graph, because lanes cannot be drawn faithfully for a subset, and a note reports `N of M loaded commits`. A selection the filter hides is cleared rather than kept off-screen. An empty result explains itself. Escape clears the field, and a second Escape returns focus to the workspace. Each repository keeps its own filter text for the session.
+
+`Ctrl+F` opens a find bar above the diff rows in Changes and History. Find is literal apart from case. Matches use `find_match` and the current match uses the accent fill, over syntax colors. The bar shows `k of n` (with `+` after 10,000 matches), `Searching…` or `No matches`. Enter, F3 and the down-arrow button move to the next match. Shift+Enter, Shift+F3 and the up-arrow button move back, wrapping at the ends and centering the row in either layout. Escape closes the bar and returns focus to the diff.
+
+## GitHub
+
+GitHub controls appear only when the build or environment provides an OAuth App client ID. While signed out, gittsu makes no GitHub request. The branch menu still offers `Open on GitHub` and `Create Pull Request` for a remote that maps to github.com, because both only open the browser. `Create Pull Request` is disabled with `Publish the branch first` until the branch tracks a remote branch. With an open pull request it becomes `Open Pull Request #n`.
+
+`Sign in to GitHub…` opens a dialog that shows the one-time code in large type with `Copy Code`, `Open GitHub` and `Cancel`. The description names the `repo` scope, says that GitHub grants it write access but gittsu only reads, and that the token is kept in Windows Credential Manager. Polling follows GitHub's interval. Expiry, denial and network failures show a plain message with `Try Again`.
+
+When signed in, the toolbar shows the branch's open pull request as a `PullRequestBadge`. Clicking it opens the pull request. A failed lookup shows a muted `GitHub unavailable` with the reason in its accessible label, and the branch stays usable. A rejected token signs out with the notice `GitHub sign-in expired`. The clone dialog lists the account's repositories (up to 500, most recently updated first) above the URL field, with a filter on name and description. Choosing one fills the URL and destination.
 
 ## Split diff
 

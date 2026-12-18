@@ -160,8 +160,10 @@ impl RenderOnce for FileRow {
         };
 
         let control_key = self.id.to_string();
+        let selector = control_key.clone();
         let mut row = div()
             .id(self.id)
+            .debug_selector(move || selector)
             .role(Role::ListItem)
             .aria_label(self.parent_dir.as_ref().map_or_else(
                 || self.file_name.clone(),

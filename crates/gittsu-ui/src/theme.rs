@@ -159,6 +159,21 @@ pub struct ThemeColors {
     pub diff_hunk_background: Hsla,
     /// Foreground color for old/new diff line numbers.
     pub diff_line_number: Hsla,
+    /// Reserved words, markup tags and preprocessor directives in diffs.
+    pub syntax_keyword: Hsla,
+    /// Type names, variables with a sigil and data keys in diffs.
+    pub syntax_type: Hsla,
+    /// String and character literals in diffs.
+    pub syntax_string: Hsla,
+    /// Numbers and language constants in diffs.
+    pub syntax_number: Hsla,
+    /// Comments in diffs.
+    pub syntax_comment: Hsla,
+    /// Called functions and macros in diffs.
+    pub syntax_function: Hsla,
+    /// Background of a find match in a diff; its text uses `text_primary`. The current
+    /// match uses `accent` with `accent_foreground` instead.
+    pub find_match: Hsla,
     /// Translucent text-selection highlight in inputs.
     pub selection: Hsla,
     /// Scrim drawn behind modal dialogs.
@@ -358,6 +373,13 @@ impl Theme {
                 diff_removed_foreground: rgb(0x00E6_9187).into(),
                 diff_hunk_background: rgb(0x0023_211E).into(),
                 diff_line_number: rgb(0x00B0_AEA5).into(),
+                syntax_keyword: rgb(0x00C9_A2F2).into(),
+                syntax_type: rgb(0x0073_C2DD).into(),
+                syntax_string: rgb(0x00E2_C27F).into(),
+                syntax_number: rgb(0x00EF_A5C8).into(),
+                syntax_comment: rgb(0x00A3_A096).into(),
+                syntax_function: rgb(0x00E9_B07A).into(),
+                find_match: rgb(0x004D_4220).into(),
                 selection: rgba(0x3BB4_DB59).into(),
                 overlay: rgba(0x0000_0099).into(),
                 graph_lanes: [
@@ -409,6 +431,13 @@ impl Theme {
                 diff_removed_foreground: rgb(0x009E_342A).into(),
                 diff_hunk_background: rgb(0x00EC_E8DF).into(),
                 diff_line_number: rgb(0x005C_5A54).into(),
+                syntax_keyword: rgb(0x006F_3FB0).into(),
+                syntax_type: rgb(0x0017_698A).into(),
+                syntax_string: rgb(0x0080_5400).into(),
+                syntax_number: rgb(0x00A3_3A70).into(),
+                syntax_comment: rgb(0x0063_6159).into(),
+                syntax_function: rgb(0x0094_4612).into(),
+                find_match: rgb(0x00EB_CB6A).into(),
                 selection: rgba(0x3BB4_DB47).into(),
                 overlay: rgba(0x1E1D_1A59).into(),
                 graph_lanes: [
@@ -483,6 +512,47 @@ mod tests {
                 c.diff_hunk_background,
             ] {
                 assert!(contrast_ratio(c.diff_line_number, surface) >= 4.5);
+            }
+            for surface in [
+                c.surface,
+                c.diff_added_background,
+                c.diff_removed_background,
+            ] {
+                for ink in [
+                    c.syntax_keyword,
+                    c.syntax_type,
+                    c.syntax_string,
+                    c.syntax_number,
+                    c.syntax_comment,
+                    c.syntax_function,
+                ] {
+                    assert!(
+                        contrast_ratio(ink, surface) >= 4.5,
+                        "syntax {ink:?} on {surface:?}"
+                    );
+                }
+            }
+            // Find matches replace the syntax color with readable text on their fill.
+            assert!(contrast_ratio(c.text_primary, c.find_match) >= 4.5);
+            assert!(contrast_ratio(c.accent_foreground, c.accent) >= 4.5);
+            for line in [
+                c.surface,
+                c.diff_added_background,
+                c.diff_removed_background,
+            ] {
+                assert!(
+                    contrast_ratio(c.find_match, line) >= 1.3,
+                    "a match must stand out from its line"
+                );
+            }
+            // Check-state icons are graphics that carry meaning: WCAG 1.4.11 asks for 3:1.
+            for icon in [c.diff_added_foreground, c.diff_removed_foreground] {
+                for surface in [c.background, c.surface_elevated, c.surface_hover] {
+                    assert!(
+                        contrast_ratio(icon, surface) >= 3.0,
+                        "status icon {icon:?} on {surface:?}"
+                    );
+                }
             }
         }
     }

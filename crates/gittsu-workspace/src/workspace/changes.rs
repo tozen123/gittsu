@@ -6,12 +6,8 @@ impl WorkspaceView {
         let theme = self.theme;
 
         if self.state.load_state().is_loading() && self.state.snapshot().is_none() {
-            return LoadingState::new(
-                "Loading changes",
-                "Inspecting repository statusÃ¢â‚¬Â¦",
-                theme,
-            )
-            .into_any_element();
+            return LoadingState::new("Loading changes", "Inspecting repository status…", theme)
+                .into_any_element();
         }
 
         if self.state.load_state().error().is_some() {
@@ -42,21 +38,18 @@ impl WorkspaceView {
             .into_any_element();
         }
 
-        let count = snapshot.changes.len();
+        let count = self.state.visible_file_count();
         let list = uniform_list(
             "changed-files-list",
             count,
             cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
-                let Some(snapshot) = this.state.snapshot() else {
-                    return Vec::new();
-                };
                 let selected_path = this.state.selected_file();
                 let theme = this.theme;
                 let can_stage = this.mutation_blocker().is_none();
 
                 range
                     .filter_map(|ix| {
-                        let change = snapshot.changes.get(ix)?;
+                        let change = this.state.visible_file(ix)?;
                         let is_selected = selected_path == Some(change.path.as_path());
                         Some(render_change_row(
                             ix,
@@ -75,12 +68,22 @@ impl WorkspaceView {
         .min_h_0()
         .w_full();
 
+        let empty = (count == 0).then(|| {
+            EmptyState::new(
+                "No matching files",
+                "No changed file path contains the filter text. Press Escape in the filter to clear it.",
+                theme,
+            )
+        });
+
         div()
             .size_full()
             .flex()
             .flex_col()
+            .child(self.render_list_filter(SidebarTab::Changes, cx))
             .child(self.render_changes_header(snapshot, cx))
-            .child(list)
+            .children(empty)
+            .when(count > 0, |pane| pane.child(list))
             .into_any_element()
     }
 
@@ -93,15 +96,23 @@ impl WorkspaceView {
         let theme = self.theme;
         let colors = theme.colors;
         let total = snapshot.changes.len();
-        let counts = self.state.counts();
+        let visible = self.state.visible_file_count();
+        let filtered = self.state.file_filter().is_some();
+        let counts = self.state.visible_counts();
         let fully_staged = counts.fully_staged;
         let any_staged = counts.staged > 0;
-        let state = match CheckState::from_counts(fully_staged, total) {
+        let state = match CheckState::from_counts(fully_staged, visible) {
             CheckState::Unchecked if any_staged => CheckState::Indeterminate,
             state => state,
         };
         let blocked = self.mutation_blocker().is_some();
-        let has_unstaged = fully_staged < total;
+        let has_unstaged = fully_staged < visible;
+        let scope = if filtered { "shown" } else { "all" };
+        let label = if filtered {
+            format!("{visible} of {total} files shown")
+        } else {
+            format!("{total} changed file{}", if total == 1 { "" } else { "s" })
+        };
 
         div()
             .flex()
@@ -117,37 +128,43 @@ impl WorkspaceView {
                     "changes-check-all",
                     state,
                     if state == CheckState::Checked {
-                        "Unstage all changes"
+                        format!("Unstage {scope} changes")
                     } else {
-                        "Stage all changes"
+                        format!("Stage {scope} changes")
                     },
                     theme,
                 )
-                .disabled(blocked)
+                .disabled(blocked || visible == 0)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle_all_staged(cx);
                 })),
             )
             .child(
                 div()
+                    .debug_selector(|| "changes-count".to_owned())
                     .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
                     .text_size(px(theme.typography.secondary))
                     .text_color(colors.text_secondary)
-                    .child(format!(
-                        "{total} changed file{}",
-                        if total == 1 { "" } else { "s" }
-                    )),
+                    .child(label),
             )
             .child(
                 IconButton::new(
                     "changes-discard-all",
                     Icon::Trash2,
-                    "Discard all working-tree changesÃ¢â‚¬Â¦",
+                    if filtered {
+                        "Discard working-tree changes in shown files…"
+                    } else {
+                        "Discard all working-tree changes…"
+                    },
                     theme,
                 )
                 .disabled(blocked || !has_unstaged)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.request_discard(None, cx);
+                    this.discard_visible(cx);
                 })),
             )
     }

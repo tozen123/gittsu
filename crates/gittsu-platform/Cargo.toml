@@ -9,6 +9,8 @@ description = "Native operating system directory and platform integration for gi
 
 [dependencies]
 dirs.workspace = true
+keyring-core = "1.1.0"
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
 rfd.workspace = true
 thiserror.workspace = true
 tempfile.workspace = true

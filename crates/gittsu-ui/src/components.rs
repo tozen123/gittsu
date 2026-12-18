@@ -26,6 +26,8 @@ mod controls;
 pub use controls::*;
 mod dialogs;
 pub use dialogs::*;
+mod forge;
+pub use forge::*;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

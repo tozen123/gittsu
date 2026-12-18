@@ -64,16 +64,16 @@ impl WorkspaceView {
         }
     }
 
-    /// Header checkbox: unstages everything when every file is fully staged, otherwise
-    /// stages every file.
+    /// Header checkbox: unstages every shown file when all of them are fully staged,
+    /// otherwise stages every shown file. Files hidden by the filter are left untouched.
     pub fn toggle_all_staged(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(snapshot) = self.state.snapshot() else {
+        if self.state.visible_file_count() == 0 {
             return false;
-        };
-        let all_staged = !snapshot.changes.is_empty() && snapshot.changes.iter().all(fully_staged);
-        let paths: Vec<PathBuf> = snapshot
-            .changes
-            .iter()
+        }
+        let all_staged = self.state.visible_files().all(fully_staged);
+        let paths: Vec<PathBuf> = self
+            .state
+            .visible_files()
             .filter(|change| all_staged || change.has_unstaged())
             .flat_map(change_paths)
             .collect();

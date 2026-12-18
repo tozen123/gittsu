@@ -110,6 +110,7 @@ impl WorkspaceView {
                     })),
             )
             .child(body)
+            .children(self.render_github_branch_actions(cx))
             .with_animation("branch-entry", motion::reveal(motion::SNAPPY), |el, t| {
                 el.opacity(0.94 + 0.06 * t)
             })
@@ -190,6 +191,13 @@ impl WorkspaceView {
             DialogState::Clone { error, .. } => self
                 .render_clone_dialog(error.clone(), cx)
                 .into_any_element(),
+            DialogState::GitHubSignIn => self.render_github_sign_in(cx).into_any_element(),
+            DialogState::ConfirmGitHubSignOut => {
+                self.render_github_sign_out_confirm(cx).into_any_element()
+            }
+            DialogState::Settings { section } => {
+                self.render_settings_dialog(*section, cx).into_any_element()
+            }
         })
     }
 
@@ -266,7 +274,7 @@ impl WorkspaceView {
             )
     }
 
-    fn render_field_label(&self, label: &'static str) -> impl IntoElement {
+    pub(super) fn render_field_label(&self, label: &'static str) -> impl IntoElement {
         div()
             .text_size(px(self.theme.typography.caption))
             .font_weight(gpui::FontWeight::MEDIUM)
@@ -274,7 +282,10 @@ impl WorkspaceView {
             .child(label)
     }
 
-    fn render_dialog_error(&self, error: Option<SharedString>) -> Option<impl IntoElement> {
+    pub(super) fn render_dialog_error(
+        &self,
+        error: Option<SharedString>,
+    ) -> Option<impl IntoElement> {
         error.map(|error| {
             div()
                 .id("dialog-error")
@@ -384,7 +395,11 @@ impl WorkspaceView {
             .description(
                 "Enter an HTTPS or SSH URL. Git's credential manager or your SSH agent \
                  handles sign-in.",
-            )
+            );
+        if !cloning && let Some(picker) = self.render_github_picker(cx) {
+            dialog = dialog.body(picker);
+        }
+        dialog = dialog
             .body(
                 div()
                     .flex()

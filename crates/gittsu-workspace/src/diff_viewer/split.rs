@@ -6,6 +6,7 @@ use gittsu_ui::{ControlMetrics, Spacing, Theme};
 use gpui::{Div, SharedString, div, prelude::*, px};
 
 use super::format_line_number;
+use super::text::{LineDecor, line_text};
 /// One half (left/old or right/new) of a side-by-side split diff row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SplitDiffCell {
@@ -36,6 +37,9 @@ pub enum SplitDiffRow {
     },
 }
 
+/// Hunk index and line index within that hunk.
+pub type LinePosition = (usize, usize);
+
 /// One contiguous block of context or paired edits. Empty ranges mark a header.
 struct SplitRun {
     first: usize,
@@ -65,9 +69,7 @@ impl SplitDiffRows {
         self.count == 0
     }
 
-    /// Format just the requested row. A shorter side is padded with an empty cell.
-    #[must_use]
-    pub fn get(&self, index: usize) -> Option<SplitDiffRow> {
+    fn locate(&self, index: usize) -> Option<(&SplitRun, usize)> {
         if index >= self.count {
             return None;
         }
@@ -76,6 +78,39 @@ impl SplitDiffRows {
             .partition_point(|r| r.first <= index)
             .checked_sub(1)?;
         let run = self.runs.get(slot)?;
+        Some((run, index - run.first))
+    }
+
+    /// Hunk and line index behind the left and right cells of a row. Headers and padding
+    /// cells have no position.
+    #[must_use]
+    pub fn line_positions(&self, index: usize) -> (Option<LinePosition>, Option<LinePosition>) {
+        let Some((run, offset)) = self.locate(index) else {
+            return (None, None);
+        };
+        let side =
+            |range: &std::ops::Range<usize>| range.clone().nth(offset).map(|line| (run.hunk, line));
+        (side(&run.left), side(&run.right))
+    }
+
+    /// Row showing line `line` of hunk `hunk`, on whichever side holds it.
+    #[must_use]
+    pub fn row_of(&self, hunk: usize, line: usize) -> Option<usize> {
+        // Runs are ordered by hunk, then by line; headers have empty ranges.
+        let slot = self.runs.partition_point(|r| {
+            r.hunk < hunk || (r.hunk == hunk && r.left.end.max(r.right.end) <= line)
+        });
+        let run = self.runs.get(slot).filter(|r| r.hunk == hunk)?;
+        [&run.left, &run.right]
+            .into_iter()
+            .find(|range| range.contains(&line))
+            .map(|range| run.first + line - range.start)
+    }
+
+    /// Format just the requested row. A shorter side is padded with an empty cell.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<SplitDiffRow> {
+        let (run, offset) = self.locate(index)?;
         let hunk = self.hunks.get(run.hunk)?;
         if run.left.is_empty() && run.right.is_empty() {
             return Some(SplitDiffRow::HunkHeader {
@@ -83,7 +118,6 @@ impl SplitDiffRows {
                 hunk_index: run.hunk,
             });
         }
-        let offset = index - run.first;
         let cell = |range: &std::ops::Range<usize>, old: bool| {
             let line = hunk.lines.get(range.clone().nth(offset)?)?;
             Some(SplitDiffCell {
@@ -151,11 +185,14 @@ pub(crate) fn index_split_hunks(hunks: Arc<[DiffHunk]>) -> SplitDiffRows {
 }
 
 /// Renders a single virtualized [`SplitDiffRow`] using centralized [`Theme`] tokens.
+///
+/// `decor` holds the highlights of the left and right cells.
 #[must_use]
 pub fn render_split_diff_row(
     index: usize,
     row: &SplitDiffRow,
     theme: &Theme,
+    decor: (LineDecor<'_>, LineDecor<'_>),
 ) -> gpui::Stateful<Div> {
     let colors = theme.colors;
     let typography = theme.typography;
@@ -184,12 +221,17 @@ pub fn render_split_diff_row(
             .w_full()
             .h(px(ControlMetrics::DIFF_ROW_HEIGHT))
             .text_size(px(typography.code))
-            .child(render_split_cell(left.as_ref(), true, theme))
-            .child(render_split_cell(right.as_ref(), false, theme)),
+            .child(render_split_cell(left.as_ref(), true, theme, decor.0))
+            .child(render_split_cell(right.as_ref(), false, theme, decor.1)),
     }
 }
 
-fn render_split_cell(cell: Option<&SplitDiffCell>, is_left: bool, theme: &Theme) -> Div {
+fn render_split_cell(
+    cell: Option<&SplitDiffCell>,
+    is_left: bool,
+    theme: &Theme,
+    decor: LineDecor<'_>,
+) -> Div {
     let colors = theme.colors;
     let typography = theme.typography;
 
@@ -256,8 +298,12 @@ fn render_split_cell(cell: Option<&SplitDiffCell>, is_left: bool, theme: &Theme)
                 .pr(px(Spacing::SM))
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .text_color(text_color)
-                .child(cell.content.clone()),
+                .text_color(if decor.has_syntax() {
+                    colors.text_primary
+                } else {
+                    text_color
+                })
+                .child(line_text(&cell.content, decor, theme)),
         )
 }
 

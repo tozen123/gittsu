@@ -1,7 +1,11 @@
-//! Release microbenchmark for both diff projections and commit graph preparation.
+//! Release microbenchmark for diff projections, syntax indexing, find, list filters and
+//! commit graph preparation.
 use std::{hint::black_box, sync::Arc, time::Instant};
 
-use gittsu_core::{CommitSummary, DiffHunk, DiffLine, DiffLineKind, FileDiff, build_commit_graph};
+use gittsu_core::{
+    CommitSummary, DiffHunk, DiffLine, DiffLineKind, FileDiff, Language, SyntaxIndex, TextQuery,
+    build_commit_graph, find_in_hunks,
+};
 use gittsu_git::diff::compute_unified_diff;
 use gittsu_workspace::diff_viewer::{build_split_diff_rows, flatten_diff_rows};
 
@@ -47,6 +51,50 @@ fn main() {
             content: "line".into(),
         }]),
     };
+    // Realistic Rust source lines: keywords, a call, a string and a trailing comment.
+    for count in [10_000, 200_000] {
+        let line = DiffLine {
+            kind: DiffLineKind::Added,
+            old_line: None,
+            new_line: Some(1),
+            content: r#"    let value = parse_entry(&input, "key", 42); // read the entry"#.into(),
+        };
+        let hunks = [DiffHunk {
+            header: "@@".into(),
+            lines: vec![line; count].into(),
+        }];
+        measure(&format!("{count} Rust lines syntax index"), 1, || {
+            SyntaxIndex::build(Language::Rust, black_box(&hunks))
+        });
+        // A query that matches nothing scans every line; one on every line stops at the cap.
+        assert!(find_in_hunks(&hunks, "missing").is_empty());
+        measure(&format!("{count} Rust lines find, no match"), 1, || {
+            find_in_hunks(black_box(&hunks), "missing")
+        });
+        measure(
+            &format!("{count} Rust lines find, match per line"),
+            1,
+            || find_in_hunks(black_box(&hunks), "ENTRY"),
+        );
+    }
+    let fragmented = vec![hunk.clone(); 10_000];
+    assert_eq!(find_in_hunks(&fragmented, "line").len(), 10_000);
+    measure("10000 short hunks find", 10, || {
+        find_in_hunks(black_box(&fragmented), "line")
+    });
+    let paths: Vec<std::path::PathBuf> = (0..10_000)
+        .map(|i| format!("crates/module_{}/src/file_{i}.rs", i % 50).into())
+        .collect();
+    let Some(query) = TextQuery::new("MODULE_7/src") else {
+        return;
+    };
+    assert_eq!(paths.iter().filter(|p| query.matches_path(p)).count(), 200);
+    measure("10000 paths filter", 10, || {
+        paths
+            .iter()
+            .filter(|path| query.matches_path(black_box(path)))
+            .count()
+    });
     projections(
         "10000 short hunks",
         &FileDiff::unified(vec![hunk; 10_000].into()),

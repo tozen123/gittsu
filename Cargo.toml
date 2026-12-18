@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/gittsu-core",
     "crates/gittsu-git",
+    "crates/gittsu-github",
     "crates/gittsu-platform",
     "crates/gittsu-ui",
     "crates/gittsu-workspace",
@@ -11,7 +12,7 @@ members = [
 default-members = ["crates/gittsu-app"]
 
 [workspace.package]
-version = "0.4.2"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -20,6 +21,7 @@ repository = "https://github.com/gittsu/gittsu"
 [workspace.dependencies]
 gittsu-core = { path = "crates/gittsu-core" }
 gittsu-git = { path = "crates/gittsu-git" }
+gittsu-github = { path = "crates/gittsu-github" }
 gittsu-platform = { path = "crates/gittsu-platform" }
 gittsu-ui = { path = "crates/gittsu-ui" }
 gittsu-workspace = { path = "crates/gittsu-workspace" }

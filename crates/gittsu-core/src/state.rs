@@ -1,8 +1,9 @@
 //! Pure domain state machine for repository loading, tab selection, and list navigation.
 
 use std::path::Path;
+use std::sync::Arc;
 
-use crate::{CommitSummary, FileChange, GitError, RepositorySnapshot};
+use crate::{CommitSummary, FileChange, GitError, RepositorySnapshot, TextQuery};
 
 /// Active navigation view in the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -80,6 +81,13 @@ pub struct RepositoryState {
     selected_file: Option<usize>,
     counts: ChangeCounts,
     selected_commit: Option<String>,
+    file_filter: Option<TextQuery>,
+    // Indices into `changes` that pass the filter; `None` while unfiltered.
+    visible_files: Option<Arc<[usize]>>,
+    visible_counts: ChangeCounts,
+    commit_filter: Option<TextQuery>,
+    // Indices into the loaded commits that pass the filter; `None` while unfiltered.
+    visible_commits: Option<Arc<[usize]>>,
 }
 
 impl RepositoryState {
@@ -111,6 +119,164 @@ impl RepositoryState {
     #[must_use]
     pub const fn counts(&self) -> ChangeCounts {
         self.counts
+    }
+
+    /// Counts for the files the current filter shows; equal to [`Self::counts`] while
+    /// unfiltered.
+    #[must_use]
+    pub const fn visible_counts(&self) -> ChangeCounts {
+        self.visible_counts
+    }
+
+    /// The active changed-file filter, if any.
+    #[must_use]
+    pub const fn file_filter(&self) -> Option<&TextQuery> {
+        self.file_filter.as_ref()
+    }
+
+    /// The active commit filter, if any.
+    #[must_use]
+    pub const fn commit_filter(&self) -> Option<&TextQuery> {
+        self.commit_filter.as_ref()
+    }
+
+    /// Number of changed files the current filter shows.
+    #[must_use]
+    pub fn visible_file_count(&self) -> usize {
+        match &self.visible_files {
+            Some(visible) => visible.len(),
+            None => self.snapshot().map_or(0, |s| s.changes.len()),
+        }
+    }
+
+    /// The changed file shown in filtered list row `row`.
+    #[must_use]
+    pub fn visible_file(&self, row: usize) -> Option<&FileChange> {
+        let changes = &self.snapshot()?.changes;
+        match &self.visible_files {
+            Some(visible) => changes.get(*visible.get(row)?),
+            None => changes.get(row),
+        }
+    }
+
+    /// The changed files the current filter shows, in list order.
+    pub fn visible_files(&self) -> impl Iterator<Item = &FileChange> {
+        (0..self.visible_file_count()).filter_map(|row| self.visible_file(row))
+    }
+
+    /// Number of loaded commits the current filter shows.
+    #[must_use]
+    pub fn visible_commit_count(&self) -> usize {
+        match &self.visible_commits {
+            Some(visible) => visible.len(),
+            None => self.snapshot().map_or(0, |s| s.history.commits().len()),
+        }
+    }
+
+    /// The commit shown in filtered history row `row`, with its index among the loaded
+    /// commits.
+    #[must_use]
+    pub fn visible_commit(&self, row: usize) -> Option<(usize, &CommitSummary)> {
+        let commits = self.snapshot()?.history.commits();
+        let index = match &self.visible_commits {
+            Some(visible) => *visible.get(row)?,
+            None => row,
+        };
+        Some((index, commits.get(index)?))
+    }
+
+    /// Filters the changed-file list by repository-relative path. A blank `text` removes
+    /// the filter. A selected file that the filter hides is deselected.
+    ///
+    /// Returns `true` if the filter changed.
+    pub fn set_file_filter(&mut self, text: &str) -> bool {
+        let query = TextQuery::new(text);
+        if query == self.file_filter {
+            return false;
+        }
+        self.file_filter = query;
+        self.refilter_files();
+        if self
+            .selected_file
+            .is_some_and(|index| !self.is_file_visible(index))
+        {
+            self.selected_file = None;
+        }
+        true
+    }
+
+    /// Filters the loaded commits by subject, author or commit ID prefix. A blank `text`
+    /// removes the filter. A selected commit that the filter hides is deselected.
+    ///
+    /// Returns `true` if the filter changed.
+    pub fn set_commit_filter(&mut self, text: &str) -> bool {
+        let query = TextQuery::new(text);
+        if query == self.commit_filter {
+            return false;
+        }
+        self.commit_filter = query;
+        self.refilter_commits();
+        if self.selected_commit_row().is_none() {
+            self.selected_commit = None;
+        }
+        true
+    }
+
+    /// Row of the selected file in the filtered list.
+    #[must_use]
+    pub fn selected_file_row(&self) -> Option<usize> {
+        let index = self.selected_file?;
+        match &self.visible_files {
+            Some(visible) => visible.binary_search(&index).ok(),
+            None => Some(index),
+        }
+    }
+
+    /// Row of the selected commit in the filtered history list.
+    #[must_use]
+    pub fn selected_commit_row(&self) -> Option<usize> {
+        let selected = self.selected_commit.as_deref()?;
+        let commits = self.snapshot()?.history.commits();
+        let index = commits.iter().position(|commit| commit.id == selected)?;
+        match &self.visible_commits {
+            Some(visible) => visible.binary_search(&index).ok(),
+            None => Some(index),
+        }
+    }
+
+    fn is_file_visible(&self, index: usize) -> bool {
+        self.visible_files
+            .as_ref()
+            .is_none_or(|visible| visible.binary_search(&index).is_ok())
+    }
+
+    fn refilter_files(&mut self) {
+        let Some(snapshot) = self.load_state.value() else {
+            self.visible_files = None;
+            self.visible_counts = ChangeCounts::default();
+            return;
+        };
+        self.visible_files = self.file_filter.as_ref().map(|query| {
+            (0..snapshot.changes.len())
+                .filter(|&ix| query.matches_path(&snapshot.changes[ix].path))
+                .collect()
+        });
+        self.visible_counts = match &self.visible_files {
+            Some(visible) => count_changes(visible.iter().map(|&ix| &snapshot.changes[ix])),
+            None => self.counts,
+        };
+    }
+
+    fn refilter_commits(&mut self) {
+        let commits = self.load_state.value().map(|s| s.history.commits());
+        self.visible_commits = match (&self.commit_filter, commits) {
+            (Some(query), Some(commits)) => Some(
+                (0..commits.len())
+                    .filter(|&ix| query.matches_commit(&commits[ix]))
+                    .collect(),
+            ),
+            _ => None,
+        };
     }
 
     /// Returns the currently selected changed file path, if any.
@@ -167,6 +333,8 @@ impl RepositoryState {
             self.load_state = LoadState::Loading;
             self.selected_file = None;
             self.selected_commit = None;
+            self.refilter_files();
+            self.refilter_commits();
         }
     }
 
@@ -185,35 +353,37 @@ impl RepositoryState {
             LoadState::Idle | LoadState::Loading | LoadState::Failed(_)
         );
 
-        self.selected_file = match self.selected_file() {
-            Some(path) => snapshot.changes.iter().position(|c| c.path == path),
-            None => ((was_initial_load || was_clean) && !snapshot.changes.is_empty()).then_some(0),
-        };
-        self.counts = ChangeCounts::default();
-        for change in &snapshot.changes[..] {
-            self.counts.staged += usize::from(change.has_staged());
-            self.counts.fully_staged += usize::from(change.has_staged() && !change.has_unstaged());
-            self.counts.conflicts += usize::from(
-                change.staged == Some(crate::FileStatus::Conflicted)
-                    || change.unstaged == Some(crate::FileStatus::Conflicted),
-            );
-        }
-        let commits = snapshot.history.commits();
-        match &self.selected_commit {
-            Some(existing_id) => {
-                let still_exists = commits.iter().any(|commit| commit.id == *existing_id);
-                if !still_exists {
-                    self.selected_commit = None;
-                }
-            }
-            None => {
-                if was_initial_load {
-                    self.selected_commit = commits.first().map(|c| c.id.clone());
-                }
-            }
-        }
-
+        let previous_file = self.selected_file().map(Path::to_path_buf);
+        self.counts = count_changes(snapshot.changes.iter());
+        let auto_select_file = previous_file.is_none() && (was_initial_load || was_clean);
+        let auto_select_commit = self.selected_commit.is_none() && was_initial_load;
         self.load_state = LoadState::Ready(snapshot);
+        self.refilter_files();
+        self.refilter_commits();
+
+        // Selection follows path and commit identity, and only ever names a visible row.
+        let Some(snapshot) = self.load_state.value() else {
+            return;
+        };
+        self.selected_file = match previous_file {
+            Some(path) => snapshot.changes.iter().position(|c| c.path == path),
+            None if auto_select_file => match &self.visible_files {
+                Some(visible) => visible.first().copied(),
+                None => (!snapshot.changes.is_empty()).then_some(0),
+            },
+            None => None,
+        };
+        if self
+            .selected_file
+            .is_some_and(|index| !self.is_file_visible(index))
+        {
+            self.selected_file = None;
+        }
+        if auto_select_commit {
+            self.selected_commit = self.visible_commit(0).map(|(_, c)| c.id.clone());
+        } else if self.selected_commit_row().is_none() {
+            self.selected_commit = None;
+        }
     }
 
     /// Records a repository load failure, clearing any active snapshot and selection so
@@ -223,6 +393,8 @@ impl RepositoryState {
         self.load_state = LoadState::Failed(error);
         self.selected_file = None;
         self.selected_commit = None;
+        self.refilter_files();
+        self.refilter_commits();
     }
 
     /// Selects a changed file by exact path identity if present in the active snapshot.
@@ -239,6 +411,9 @@ impl RepositoryState {
         else {
             return false;
         };
+        if !self.is_file_visible(index) {
+            return false;
+        }
         self.selected_file.replace(index) != Some(index)
     }
 
@@ -249,11 +424,18 @@ impl RepositoryState {
         let Some(snapshot) = self.snapshot() else {
             return false;
         };
-        if !snapshot
+        let Some(index) = snapshot
             .history
             .commits()
             .iter()
-            .any(|commit| commit.id == commit_id)
+            .position(|commit| commit.id == commit_id)
+        else {
+            return false;
+        };
+        if self
+            .visible_commits
+            .as_ref()
+            .is_some_and(|visible| visible.binary_search(&index).is_err())
         {
             return false;
         }
@@ -274,87 +456,65 @@ impl RepositoryState {
         }
     }
 
-    /// Moves selection to the next item in the active tab's list.
+    /// Moves selection to the next item in the active tab's filtered list.
     ///
     /// Returns `true` if the selection changed.
     pub fn select_next(&mut self) -> bool {
-        let Some(snapshot) = self.snapshot() else {
-            return false;
-        };
-
-        match self.active_tab {
-            SidebarTab::Changes => {
-                let changes = &snapshot.changes;
-                if changes.is_empty() {
-                    return false;
-                }
-                let next = self
-                    .selected_file
-                    .map_or(0, |i| (i + 1).min(changes.len() - 1));
-                self.selected_file.replace(next) != Some(next)
-            }
-            SidebarTab::History => {
-                let commits = snapshot.history.commits();
-                if commits.is_empty() {
-                    return false;
-                }
-                let next_index = match self.selected_commit.as_deref() {
-                    Some(current) => commits
-                        .iter()
-                        .position(|c| c.id == current)
-                        .map_or(0, |idx| (idx + 1).min(commits.len() - 1)),
-                    None => 0,
-                };
-                let next_id = commits[next_index].id.clone();
-                if self.selected_commit.as_deref() == Some(next_id.as_str()) {
-                    return false;
-                }
-                self.selected_commit = Some(next_id);
-                true
-            }
-        }
+        self.step_selection(|row, len| row.map_or(0, |r| (r + 1).min(len - 1)))
     }
 
-    /// Moves selection to the previous item in the active tab's list.
+    /// Moves selection to the previous item in the active tab's filtered list.
     ///
     /// Returns `true` if the selection changed.
     pub fn select_previous(&mut self) -> bool {
-        let Some(snapshot) = self.snapshot() else {
-            return false;
-        };
+        self.step_selection(|row, len| row.map_or(len - 1, |r| r.saturating_sub(1)))
+    }
 
+    /// Moves the selection to the row `next(current_row, visible_len)` returns.
+    fn step_selection(&mut self, next: impl Fn(Option<usize>, usize) -> usize) -> bool {
         match self.active_tab {
             SidebarTab::Changes => {
-                let changes = &snapshot.changes;
-                if changes.is_empty() {
+                let len = self.visible_file_count();
+                if len == 0 {
                     return false;
                 }
-                let previous = self
-                    .selected_file
-                    .map_or(changes.len() - 1, |i| i.saturating_sub(1));
-                self.selected_file.replace(previous) != Some(previous)
+                let row = next(self.selected_file_row(), len);
+                let index = match &self.visible_files {
+                    Some(visible) => visible[row],
+                    None => row,
+                };
+                self.selected_file.replace(index) != Some(index)
             }
             SidebarTab::History => {
-                let commits = snapshot.history.commits();
-                if commits.is_empty() {
+                let len = self.visible_commit_count();
+                if len == 0 {
                     return false;
                 }
-                let prev_index = match self.selected_commit.as_deref() {
-                    Some(current) => commits
-                        .iter()
-                        .position(|c| c.id == current)
-                        .map_or(commits.len() - 1, |idx| idx.saturating_sub(1)),
-                    None => commits.len() - 1,
+                let row = next(self.selected_commit_row(), len);
+                let Some((_, commit)) = self.visible_commit(row) else {
+                    return false;
                 };
-                let prev_id = commits[prev_index].id.clone();
-                if self.selected_commit.as_deref() == Some(prev_id.as_str()) {
+                if self.selected_commit.as_deref() == Some(commit.id.as_str()) {
                     return false;
                 }
-                self.selected_commit = Some(prev_id);
+                self.selected_commit = Some(commit.id.clone());
                 true
             }
         }
     }
+}
+
+fn count_changes<'a>(changes: impl Iterator<Item = &'a FileChange>) -> ChangeCounts {
+    let mut counts = ChangeCounts::default();
+    for change in changes {
+        counts.staged += usize::from(change.has_staged());
+        counts.fully_staged += usize::from(change.has_staged() && !change.has_unstaged());
+        counts.conflicts += usize::from(
+            change.staged == Some(crate::FileStatus::Conflicted)
+                || change.unstaged == Some(crate::FileStatus::Conflicted),
+        );
+    }
+    counts
 }
 
 #[cfg(test)]
@@ -560,5 +720,128 @@ mod tests {
         assert_eq!(state.selected_file(), Some(Path::new("b.rs")));
         assert!(state.clear_selection());
         assert_eq!(state.selected_file(), None);
+    }
+
+    fn sample_commit(id: &str, summary: &str) -> CommitSummary {
+        CommitSummary {
+            id: id.to_owned(),
+            short_id: id.to_owned(),
+            parents: Arc::from([]),
+            refs: Arc::from([]),
+            summary: summary.to_owned(),
+            body: None,
+            author_name: "Author".to_owned(),
+            author_email: String::new(),
+            timestamp_display: String::new(),
+            changed_files: Arc::from([]),
+            diff: FileDiff::Unavailable {
+                reason: "test fixture".to_owned(),
+            },
+        }
+    }
+
+    fn filter_fixture() -> RepositorySnapshot {
+        let mut snapshot = sample_snapshot(vec![
+            sample_change("README.md", None, Some(FileStatus::Modified)),
+            sample_change("src/ui/view.rs", Some(FileStatus::Modified), None),
+            sample_change("src/core.rs", None, Some(FileStatus::Untracked)),
+            sample_change("src/ui/theme.rs", Some(FileStatus::Added), None),
+        ]);
+        snapshot.history = CommitHistory::Available(Arc::from(vec![
+            sample_commit("aaaa1111", "Add theme"),
+            sample_commit("bbbb2222", "Fix staging"),
+            sample_commit("cccc3333", "Theme contrast"),
+        ]));
+        snapshot
+    }
+
+    #[test]
+    fn file_filter_limits_rows_counts_and_selection() {
+        let mut state = RepositoryState::new();
+        state.apply_snapshot(filter_fixture());
+        assert_eq!(state.selected_file(), Some(Path::new("README.md")));
+
+        assert!(state.set_file_filter("  SRC/UI "));
+        assert!(!state.set_file_filter("src/ui"), "same trimmed query");
+        assert_eq!(state.visible_file_count(), 2);
+        let rows: Vec<_> = state.visible_files().map(|c| c.path.clone()).collect();
+        assert_eq!(
+            rows,
+            [
+                PathBuf::from("src/ui/view.rs"),
+                PathBuf::from("src/ui/theme.rs")
+            ]
+        );
+        assert_eq!(state.visible_counts().fully_staged, 2);
+        assert_eq!(state.counts().fully_staged, 2);
+        assert_eq!(state.counts().staged, 2);
+        // The hidden selection is dropped rather than left off-screen.
+        assert_eq!(state.selected_file(), None);
+        assert!(
+            !state.select_file(Path::new("README.md")),
+            "hidden rows cannot be selected"
+        );
+
+        // Navigation walks visible rows only.
+        assert!(state.select_next());
+        assert_eq!(state.selected_file(), Some(Path::new("src/ui/view.rs")));
+        assert_eq!(state.selected_file_row(), Some(0));
+        assert!(state.select_next());
+        assert_eq!(state.selected_file(), Some(Path::new("src/ui/theme.rs")));
+        assert!(!state.select_next());
+        assert!(state.select_previous());
+        assert_eq!(state.selected_file(), Some(Path::new("src/ui/view.rs")));
+
+        // The filter and the visible selection survive a refresh.
+        state.begin_load(true);
+        state.apply_snapshot(filter_fixture());
+        assert_eq!(state.file_filter().map(TextQuery::as_str), Some("SRC/UI"));
+        assert_eq!(state.visible_file_count(), 2);
+        assert_eq!(state.selected_file(), Some(Path::new("src/ui/view.rs")));
+
+        assert!(state.set_file_filter(""));
+        assert_eq!(state.visible_file_count(), 4);
+        assert_eq!(state.selected_file(), Some(Path::new("src/ui/view.rs")));
+    }
+
+    #[test]
+    fn first_load_with_a_filter_selects_the_first_visible_file() {
+        let mut state = RepositoryState::new();
+        assert!(state.set_file_filter("core"));
+        state.begin_load(false);
+        assert_eq!(state.visible_file_count(), 0);
+        state.apply_snapshot(filter_fixture());
+        assert_eq!(state.selected_file(), Some(Path::new("src/core.rs")));
+        assert_eq!(state.visible_counts().staged, 0);
+
+        assert!(state.set_file_filter("nothing matches"));
+        assert_eq!(state.visible_file_count(), 0);
+        assert_eq!(state.visible_file(0), None);
+        assert!(!state.select_next());
+    }
+
+    #[test]
+    fn commit_filter_limits_history_rows_and_selection() {
+        let mut state = RepositoryState::new();
+        state.apply_snapshot(filter_fixture());
+        state.set_tab(SidebarTab::History);
+        assert!(state.select_commit("bbbb2222"));
+
+        assert!(state.set_commit_filter("theme"));
+        assert_eq!(state.visible_commit_count(), 2);
+        assert_eq!(state.visible_commit(1).map(|(ix, _)| ix), Some(2));
+        assert_eq!(state.selected_commit(), None);
+        assert!(!state.select_commit("bbbb2222"));
+        assert!(state.select_previous());
+        assert_eq!(state.selected_commit(), Some("cccc3333"));
+        assert_eq!(state.selected_commit_row(), Some(1));
+
+        assert!(state.set_commit_filter("BBBB"));
+        assert_eq!(
+            state.visible_commit(0).map(|(_, c)| c.id.as_str()),
+            Some("bbbb2222")
+        );
+        assert!(state.set_commit_filter(""));
+        assert_eq!(state.visible_commit_count(), 3);
     }
 }

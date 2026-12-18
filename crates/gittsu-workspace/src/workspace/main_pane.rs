@@ -1,4 +1,5 @@
 use super::*;
+use crate::diff_viewer::LineDecor;
 
 impl WorkspaceView {
     pub(super) fn render_main_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -367,6 +368,7 @@ impl WorkspaceView {
     fn render_unified_diff(&self, row_count: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         div()
             .id("diff-scroll-container")
+            .track_focus(&self.diff_focus_handle)
             .size_full()
             .overflow_x_scroll()
             .child(
@@ -381,7 +383,20 @@ impl WorkspaceView {
                         range
                             .filter_map(|ix| {
                                 let row = this.cached_diff_rows.get(ix)?;
-                                let element = render_diff_row(ix, &row, &theme);
+                                let position = this.cached_diff_rows.line_position(ix);
+                                let tokens = match &row {
+                                    DiffRow::Line { content, .. } => this
+                                        .syntax
+                                        .index()
+                                        .map(|index| line_tokens(index, position, content)),
+                                    DiffRow::HunkHeader { .. } => None,
+                                };
+                                let marks = this.line_marks(position);
+                                let decor = LineDecor {
+                                    tokens: tokens.as_deref(),
+                                    marks: &marks,
+                                };
+                                let element = render_diff_row(ix, &row, &theme, decor);
                                 Some(match (&row, hunk_action) {
                                     (DiffRow::HunkHeader { hunk_index, .. }, Some(label)) => {
                                         let hunk_index = *hunk_index;
@@ -417,6 +432,7 @@ impl WorkspaceView {
     fn render_split_diff(&self, row_count: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         div()
             .id("split-diff-scroll-container")
+            .track_focus(&self.diff_focus_handle)
             .size_full()
             .child(
                 uniform_list(
@@ -429,8 +445,35 @@ impl WorkspaceView {
                             .flatten();
                         range
                             .filter_map(|ix| {
-                                let row = this.split.rows()?.get(ix)?;
-                                let element = render_split_diff_row(ix, &row, &theme);
+                                let rows = this.split.rows()?;
+                                let row = rows.get(ix)?;
+                                let (left_at, right_at) = rows.line_positions(ix);
+                                let tokens = match &row {
+                                    SplitDiffRow::Pair { left, right } => {
+                                        this.syntax.index().map(|index| {
+                                            (
+                                                left.as_ref().map_or_else(Vec::new, |cell| {
+                                                    line_tokens(index, left_at, &cell.content)
+                                                }),
+                                                right.as_ref().map_or_else(Vec::new, |cell| {
+                                                    line_tokens(index, right_at, &cell.content)
+                                                }),
+                                            )
+                                        })
+                                    }
+                                    SplitDiffRow::HunkHeader { .. } => None,
+                                };
+                                let marks = (this.line_marks(left_at), this.line_marks(right_at));
+                                let left = LineDecor {
+                                    tokens: tokens.as_ref().map(|(left, _)| left.as_slice()),
+                                    marks: &marks.0,
+                                };
+                                let right = LineDecor {
+                                    tokens: tokens.as_ref().map(|(_, right)| right.as_slice()),
+                                    marks: &marks.1,
+                                };
+                                let element =
+                                    render_split_diff_row(ix, &row, &theme, (left, right));
                                 Some(match (&row, hunk_action) {
                                     (SplitDiffRow::HunkHeader { hunk_index, .. }, Some(label)) => {
                                         let hunk_index = *hunk_index;
@@ -501,7 +544,7 @@ impl WorkspaceView {
                         None => {
                             return LoadingState::new(
                                 "Preparing split diff",
-                                "Pairing changed lines?",
+                                "Pairing changed lines…",
                                 theme,
                             )
                             .into_any_element();
@@ -517,10 +560,20 @@ impl WorkspaceView {
                     .into_any_element();
                 }
 
-                match self.diff_view_mode {
+                let rows = match self.diff_view_mode {
                     DiffViewMode::Unified => self.render_unified_diff(row_count, cx),
                     DiffViewMode::Split => self.render_split_diff(row_count, cx),
+                };
+                if !self.find.open {
+                    return rows;
                 }
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_find_bar(cx))
+                    .child(div().flex_1().min_h_0().child(rows))
+                    .into_any_element()
             }
             FileDiff::Binary { size_bytes } => {
                 let detail = size_bytes.map_or_else(
@@ -549,4 +602,13 @@ impl WorkspaceView {
             }
         }
     }
+}
+
+/// Syntax tokens for one visible diff line. Only visible rows are lexed.
+pub(super) fn line_tokens(
+    index: &SyntaxIndex,
+    position: Option<(usize, usize)>,
+    text: &str,
+) -> Vec<Token> {
+    position.map_or_else(Vec::new, |(hunk, line)| index.highlight(hunk, line, text))
 }

@@ -1,0 +1,16 @@
+[package]
+name = "gittsu-github"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Blocking GitHub REST and OAuth device-flow client for gittsu"
+
+[dependencies]
+gittsu-core.workspace = true
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

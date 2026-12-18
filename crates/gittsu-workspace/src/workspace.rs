@@ -2,12 +2,16 @@
 
 mod changes;
 mod commit_detail;
+mod filters;
+mod find;
 mod git_actions;
+mod github;
 mod history;
 mod live;
 mod loading;
 mod main_pane;
 mod overlays;
+mod settings;
 mod sidebar;
 mod status_bar;
 mod toolbar;
@@ -19,9 +23,9 @@ use std::sync::Arc;
 
 use gittsu_core::{
     CommitDetail, CommitGraph, CommitHistory, CommitRefKind, CommitSummary, DiffSide, FileChange,
-    FileDiff, FileStatus, GitBackend, GitError, GitOperations, GraphRow, RepositoryId,
-    RepositorySnapshot, RepositoryState, RepositorySummary, SidebarTab, SyncAction,
-    build_commit_graph,
+    FileDiff, FileStatus, GitBackend, GitError, GitOperations, GraphRow, Language, RepositoryId,
+    RepositorySnapshot, RepositoryState, RepositorySummary, SidebarTab, SyncAction, SyntaxIndex,
+    Token, build_commit_graph,
 };
 use gittsu_ui::{
     Button, ButtonVariant, CheckState, Checkbox, CommitGraphCell, ControlMetrics, EmptyState,
@@ -39,10 +43,13 @@ pub use self::git_actions::OperationKind;
 use self::git_actions::{
     BranchListState, DialogState, NoticeState, RunningOperation, WorkspaceInputs,
 };
+pub use self::github::ForgeServices;
+pub use self::settings::SettingsSection;
 use crate::actions::{
-    ClearSelection, CloneRepository, CommitChanges, FocusNextControl, FocusPreviousControl,
-    NewBranch, OpenRepository, RefreshRepository, SelectNextItem, SelectPreviousItem, ShowChanges,
-    ShowHistory, ToggleDiffView, ToggleTheme,
+    ClearSelection, CloneRepository, CommitChanges, FindInDiff, FindNext, FindPrevious,
+    FocusNextControl, FocusPreviousControl, NewBranch, OpenRepository, OpenSettings,
+    RefreshRepository, SelectNextItem, SelectPreviousItem, ShowChanges, ShowHistory,
+    ToggleDiffView, ToggleTheme,
 };
 use crate::diff_viewer::{
     DiffRow, DiffViewMode, SplitDiffRow, SplitDiffRows, flatten_diff_rows, format_byte_size,
@@ -58,11 +65,14 @@ pub type RecentRepoRecorderFn = Arc<dyn Fn(&Path) + Send + Sync>;
 /// Persistence hook for the user's appearance choice, invoked on the background executor.
 pub type ThemePreferenceSaverFn = Arc<dyn Fn(ThemePreference) + Send + Sync>;
 
+/// Generic key-value persistence hook for user settings, invoked on the background executor.
+pub type SettingSaverFn = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
 /// Optional platform shell services injected by the composition root (`gittsu-app`).
 ///
 /// Keeps `gittsu-workspace` decoupled from `gittsu-platform` and `gittsu-git` while
 /// supporting native folder pickers, persistence, and repository mutations.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct WorkspaceServices {
     /// Explicit command-line folder. Saved repository entries are already roots.
     pub initial_folder: Option<PathBuf>,
@@ -73,12 +83,41 @@ pub struct WorkspaceServices {
     /// Repository mutations (stage, commit, branches, sync, clone). `None` keeps the
     /// workspace read-only, for example when no supported Git executable was found.
     pub git_operations: Option<Arc<dyn GitOperations>>,
+    /// Detected Git CLI version string (for example `2.49.0.windows.1`), if available.
+    pub git_version: Option<String>,
     /// Folder new clones go into by default.
     pub default_clone_dir: Option<PathBuf>,
     /// Appearance choice restored at startup.
     pub theme_preference: ThemePreference,
     /// Persists a changed appearance choice.
     pub save_theme_preference: Option<ThemePreferenceSaverFn>,
+    /// Default diff layout restored at startup.
+    pub diff_view_mode: DiffViewMode,
+    /// Whether diff syntax highlighting is enabled.
+    pub syntax_highlighting: bool,
+    /// Persists key-value settings (`diff_view`, `syntax_highlighting`, `default_clone_dir`).
+    pub save_setting: Option<SettingSaverFn>,
+    /// GitHub client and token storage. `None` hides every GitHub control.
+    pub forge: Option<ForgeServices>,
+}
+
+impl Default for WorkspaceServices {
+    fn default() -> Self {
+        Self {
+            initial_folder: None,
+            pick_folder: None,
+            record_recent_repo: None,
+            git_operations: None,
+            git_version: None,
+            default_clone_dir: None,
+            theme_preference: ThemePreference::default(),
+            save_theme_preference: None,
+            diff_view_mode: DiffViewMode::default(),
+            syntax_highlighting: true,
+            save_setting: None,
+            forge: None,
+        }
+    }
 }
 
 /// Root GPUI view owning application session state and orchestrating background Git loads.
@@ -121,6 +160,9 @@ pub struct WorkspaceView {
     diff_view_mode: DiffViewMode,
     cached_diff_rows: crate::diff_viewer::DiffRows,
     split: loading::SplitProjection,
+    syntax: loading::SyntaxProjection,
+    find: find::FindState,
+    github: github::GitHubState,
     history_layout: history::HistoryLayout,
     cached_commit_graph: Arc<CommitGraph>,
     operation: Option<RunningOperation>,
@@ -145,6 +187,7 @@ pub struct WorkspaceView {
     files_scroll_handle: UniformListScrollHandle,
     commits_scroll_handle: UniformListScrollHandle,
     diff_scroll_handle: UniformListScrollHandle,
+    diff_focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -191,6 +234,7 @@ impl WorkspaceView {
         let mut subscriptions = inputs.subscribe(window, cx);
         subscriptions.push(cx.observe_window_activation(window, Self::on_live_activation));
 
+        let diff_view_mode = services.diff_view_mode;
         let initial_id = repositories.first().map(|repo| repo.id.clone());
         let mut view = Self {
             backend,
@@ -227,9 +271,12 @@ impl WorkspaceView {
             sidebar_width: ControlMetrics::SIDEBAR_WIDTH,
             sidebar_resizing: false,
             show_error_details: false,
-            diff_view_mode: DiffViewMode::default(),
+            diff_view_mode,
             cached_diff_rows: crate::diff_viewer::DiffRows::default(),
             split: loading::SplitProjection::Idle,
+            syntax: loading::SyntaxProjection::Plain,
+            find: find::FindState::default(),
+            github: github::GitHubState::default(),
             history_layout: history::HistoryLayout::Compact,
             cached_commit_graph: Arc::new(CommitGraph::empty()),
             operation: None,
@@ -254,9 +301,12 @@ impl WorkspaceView {
             files_scroll_handle: UniformListScrollHandle::new(),
             commits_scroll_handle: UniformListScrollHandle::new(),
             diff_scroll_handle: UniformListScrollHandle::new(),
+            diff_focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
 
+        view.restore_github(cx);
+        view.resolve_recent_repo_slugs(cx);
         if let Some(path) = view.services.initial_folder.take() {
             view.open_repository_path(path, cx);
         } else if view.active_repo_id.is_some() {
@@ -373,6 +423,9 @@ impl WorkspaceView {
         } else {
             Some(menu)
         };
+        if self.open_menu == Some(OpenMenu::Repository) {
+            self.resolve_recent_repo_slugs(cx);
+        }
         cx.notify();
     }
 
@@ -533,13 +586,95 @@ impl WorkspaceView {
             return;
         }
         self.diff_view_mode = mode;
+        let key_value = match mode {
+            DiffViewMode::Unified => "unified",
+            DiffViewMode::Split => "split",
+        };
+        if let Some(save) = self.services.save_setting.clone() {
+            self.persist(move || save("diff_view", key_value), cx);
+        }
         self.prepare_split(cx);
+        self.scroll_to_find_match();
         cx.notify();
     }
 
     /// Toggles between unified and split diff views.
     pub fn toggle_diff_view_mode(&mut self, cx: &mut Context<Self>) {
         self.set_diff_view_mode(self.diff_view_mode.toggled(), cx);
+    }
+
+    /// Returns whether diff syntax highlighting is currently enabled.
+    #[must_use]
+    pub const fn syntax_highlighting(&self) -> bool {
+        self.services.syntax_highlighting
+    }
+
+    /// Enables or disables diff syntax highlighting and persists the choice.
+    pub fn set_syntax_highlighting(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.services.syntax_highlighting == enabled {
+            return;
+        }
+        self.services.syntax_highlighting = enabled;
+        let value = if enabled { "true" } else { "false" };
+        if let Some(save) = self.services.save_setting.clone() {
+            self.persist(move || save("syntax_highlighting", value), cx);
+        }
+        self.prepare_syntax(cx);
+        cx.notify();
+    }
+
+    /// Opens the two-pane Settings dialog.
+    pub fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            return;
+        }
+        self.open_menu = None;
+        self.return_focus = window.focused(cx);
+        self.dialog = Some(DialogState::Settings {
+            section: SettingsSection::default(),
+        });
+        window.focus(&self.cancel_focus, cx);
+        cx.notify();
+    }
+
+    /// Switches the active navigation section inside the Settings dialog.
+    pub fn select_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        if let Some(DialogState::Settings {
+            section: current, ..
+        }) = &mut self.dialog
+            && *current != section
+        {
+            *current = section;
+            cx.notify();
+        }
+    }
+
+    /// Opens the native folder picker to change and persist the default clone directory.
+    pub fn pick_default_clone_dir(&mut self, cx: &mut Context<Self>) {
+        let Some(pick_folder) = self.services.pick_folder.clone() else {
+            return;
+        };
+        let initial = self.services.default_clone_dir.clone();
+        let save = self.services.save_setting.clone();
+        cx.spawn(async move |this, cx| {
+            let picked = cx
+                .background_executor()
+                .spawn(async move { pick_folder(initial.as_deref()) })
+                .await;
+            let Some(folder) = picked else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                if let Some(save) = save
+                    && let Some(text) = folder.to_str().map(str::to_owned)
+                {
+                    view.persist(move || save("default_clone_dir", &text), cx);
+                }
+                view.services.default_clone_dir = Some(folder);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Switches the active sidebar tab (`Changes` or `History`) and updates the diff projection.
@@ -639,11 +774,12 @@ impl Render for WorkspaceView {
                 .on_action(cx.listener(|this, _: &SelectPreviousItem, _, cx| {
                     this.select_previous_item(cx);
                 }))
-                .on_action(cx.listener(|this, _: &ToggleTheme, _, cx| {
-                    this.toggle_theme(cx);
-                }))
+                .on_action(cx.listener(|this, _: &ToggleTheme, _, cx| this.toggle_theme(cx)))
                 .on_action(cx.listener(|this, _: &ToggleDiffView, _, cx| {
                     this.toggle_diff_view_mode(cx);
+                }))
+                .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                    this.open_settings_dialog(window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &OpenRepository, _, cx| {
                     this.open_repository_dialog(cx);
@@ -654,11 +790,18 @@ impl Render for WorkspaceView {
                 .on_action(cx.listener(|this, _: &NewBranch, window, cx| {
                     this.open_new_branch_dialog(window, cx);
                 }))
-                .on_action(cx.listener(
-                    |this, _: &CloneRepository, window, cx| {
-                        this.open_clone_dialog(window, cx);
-                    },
-                ))
+                .on_action(cx.listener(|this, _: &CloneRepository, window, cx| {
+                    this.open_clone_dialog(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &FindInDiff, window, cx| {
+                    this.open_find(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &FindNext, window, cx| {
+                    this.find_action(true, window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &FindPrevious, window, cx| {
+                    this.find_action(false, window, cx);
+                }))
             })
             .relative()
             .size_full()

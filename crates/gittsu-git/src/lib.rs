@@ -21,7 +21,7 @@ use gittsu_core::{
     BranchInfo, BranchKind, BranchSummary, CommitDetail, DiffSide, FileChange, FileDiff,
     FileStatus, GitBackend, GitError, RepositoryId, RepositorySnapshot, RepositorySummary,
 };
-use gittsu_core::{PushTarget, Tracking};
+use gittsu_core::{PushTarget, RemoteInfo, Tracking};
 use gix::bstr::{BStr, ByteSlice};
 use gix::diff::index::Change as TreeIndexChange;
 use gix::status::index_worktree::Item as IndexWorktreeItem;
@@ -103,15 +103,32 @@ impl GitBackend for GixGitBackend {
     }
 
     fn load_snapshot(&self, summary: &RepositorySummary) -> Result<RepositorySnapshot, GitError> {
+        let started = std::time::Instant::now();
         let (repo, workdir) = Self::open_worktree_repo(&summary.path)?;
+        let opened = started.elapsed();
         let review = review::commit_review(&repo, &workdir)?;
+        let reviewed = started.elapsed();
         let branch = read_branch_info(&repo)?;
+        let branched = started.elapsed();
         let changes = read_status_changes(&repo)?;
+        let statused = started.elapsed();
         let (current, root) = Self::open_worktree_repo(&workdir)?;
         if review::commit_review(&current, &root)? != review {
             return Err(review::stale());
         }
+        let rechecked = started.elapsed();
         let commit_history = history::cached_history(&repo, &workdir, &self.history);
+        let finished = started.elapsed();
+        // Phase durations only: no paths, names or counts that identify the repository.
+        tracing::debug!(
+            open_us = opened.as_micros(),
+            review_us = reviewed.saturating_sub(opened).as_micros(),
+            branch_us = branched.saturating_sub(reviewed).as_micros(),
+            status_us = statused.saturating_sub(branched).as_micros(),
+            recheck_us = rechecked.saturating_sub(statused).as_micros(),
+            history_us = finished.saturating_sub(rechecked).as_micros(),
+            "snapshot phases"
+        );
 
         let name = workdir.file_name().map_or_else(
             || summary.name.clone(),
@@ -154,6 +171,11 @@ impl GitBackend for GixGitBackend {
         read_branches(&repo)
     }
 
+    fn load_remotes(&self, summary: &RepositorySummary) -> Result<Vec<RemoteInfo>, GitError> {
+        let (repo, _workdir) = Self::open_worktree_repo(&summary.path)?;
+        Ok(read_remotes(&repo))
+    }
+
     fn load_commit_detail(
         &self,
         summary: &RepositorySummary,
@@ -162,6 +184,23 @@ impl GitBackend for GixGitBackend {
         let (repo, _workdir) = Self::open_worktree_repo(&summary.path)?;
         history::load_commit_detail(&repo, commit_id)
     }
+}
+
+/// Remote names with their effective fetch URLs, in name order. A remote whose
+/// configuration cannot be resolved is left out: it cannot map to a forge either.
+fn read_remotes(repo: &gix::Repository) -> Vec<RemoteInfo> {
+    repo.remote_names()
+        .into_iter()
+        .filter_map(|name| {
+            let name: &BStr = name.as_ref();
+            let remote = repo.find_remote(name).ok()?;
+            let url = remote.url(gix::remote::Direction::Fetch)?;
+            Some(RemoteInfo {
+                name: name.to_string(),
+                fetch_url: url.to_bstring().to_string(),
+            })
+        })
+        .collect()
 }
 
 fn classify_discover_error(path: &Path, err: &gix::Error) -> GitError {

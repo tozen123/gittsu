@@ -15,14 +15,93 @@ impl SplitProjection {
     }
 }
 
+/// Diffs up to this many lines are lexed while accepting them, so they never flash
+/// unhighlighted. Larger diffs are indexed on a worker.
+const SYNC_SYNTAX_LINES: usize = 2_000;
+
+/// Syntax state for the displayed diff, tied to its shared hunk allocation.
+pub(super) enum SyntaxProjection {
+    /// Unknown language or no rows: render plain text.
+    Plain,
+    /// A worker is lexing a large diff. Rows render plain until it finishes.
+    Preparing { _task: Task<()> },
+    /// Start states for every line.
+    Ready(Arc<SyntaxIndex>),
+}
+
+impl SyntaxProjection {
+    pub(super) fn index(&self) -> Option<&SyntaxIndex> {
+        match self {
+            Self::Ready(index) => Some(index),
+            _ => None,
+        }
+    }
+}
+
 impl WorkspaceView {
     pub(super) fn set_cached_diff(&mut self, diff: &FileDiff, cx: &mut Context<Self>) {
         if !matches!(diff, FileDiff::Unified { hunks, .. } if Arc::ptr_eq(hunks,self.cached_diff_rows.hunks()))
         {
             self.cached_diff_rows = flatten_diff_rows(diff);
             self.split = SplitProjection::Idle;
+            self.prepare_syntax(cx);
+            self.refresh_find(cx);
         }
         self.prepare_split(cx);
+    }
+
+    /// Language of the file whose diff is displayed.
+    fn diff_language(&self) -> Option<Language> {
+        match self.state.active_tab() {
+            SidebarTab::Changes => Language::from_path(self.state.selected_file()?),
+            SidebarTab::History => Language::from_path(
+                self.loaded_commit_detail
+                    .as_ref()?
+                    .changed_files
+                    .get(self.commit_file)?,
+            ),
+        }
+    }
+
+    pub(super) fn prepare_syntax(&mut self, cx: &mut Context<Self>) {
+        if !self.services.syntax_highlighting {
+            self.syntax = SyntaxProjection::Plain;
+            return;
+        }
+        let hunks = Arc::clone(self.cached_diff_rows.hunks());
+        let language = if hunks.is_empty() {
+            None
+        } else {
+            self.diff_language()
+        };
+        let Some(language) = language else {
+            self.syntax = SyntaxProjection::Plain;
+            return;
+        };
+        let lines: usize = hunks.iter().map(|hunk| hunk.lines.len()).sum();
+        if lines <= SYNC_SYNTAX_LINES {
+            self.syntax = SyntaxProjection::Ready(Arc::new(SyntaxIndex::build(language, &hunks)));
+            return;
+        }
+        let source = Arc::clone(&hunks);
+        let generation = self.diff_generation;
+        let repo = self.active_repo_id.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let index = cx
+                .background_executor()
+                .spawn(async move { SyntaxIndex::build(language, &hunks) })
+                .await;
+            let _ = this.update(cx, |ws, cx| {
+                if ws.diff_generation == generation
+                    && ws.active_repo_id == repo
+                    && Arc::ptr_eq(ws.cached_diff_rows.hunks(), &source)
+                {
+                    ws.syntax = SyntaxProjection::Ready(Arc::new(index));
+                    cx.notify();
+                }
+            });
+        });
+        self.syntax = SyntaxProjection::Preparing { _task: task };
     }
 
     pub(super) fn prepare_split(&mut self, cx: &mut Context<Self>) {
@@ -47,6 +126,7 @@ impl WorkspaceView {
                     && Arc::ptr_eq(ws.cached_diff_rows.hunks(), &source)
                 {
                     ws.split = SplitProjection::Ready(rows);
+                    ws.scroll_to_find_match();
                     cx.notify();
                 }
             });
@@ -57,6 +137,8 @@ impl WorkspaceView {
     pub(super) fn clear_cached_diff_rows(&mut self) {
         self.cached_diff_rows = crate::diff_viewer::DiffRows::default();
         self.split = SplitProjection::Idle;
+        self.syntax = SyntaxProjection::Plain;
+        self.find.invalidate();
     }
 
     pub(super) fn clear_diff_cache(&mut self) {
@@ -100,37 +182,48 @@ impl WorkspaceView {
             "starting background repository load"
         );
 
+        // Start the read now rather than when the foreground first polls the task. At
+        // startup that overlaps the repository read with the first window frame.
+        let work = cx.background_executor().spawn(async move {
+            let started = std::time::Instant::now();
+            let discovered = if discover {
+                match backend.discover_repository(&target_repo.path) {
+                    Ok(found) => found,
+                    Err(error) => return (None, None, Err(error)),
+                }
+            } else {
+                target_repo
+            };
+            let discovered_at = started.elapsed();
+            let stream = if subscribe {
+                live::Stream::open(backend.as_ref(), &discovered)
+            } else {
+                None
+            };
+            let watched_at = started.elapsed();
+            let mut loaded_at = watched_at;
+            let result = backend.load_snapshot(&discovered).map(|snapshot| {
+                loaded_at = started.elapsed();
+                let graph = previous
+                    .and_then(|(history, graph)| {
+                        std::ptr::eq(history.commits(), snapshot.history.commits()).then_some(graph)
+                    })
+                    .unwrap_or_else(|| Arc::new(build_commit_graph(snapshot.history.commits())));
+                (snapshot, graph)
+            });
+            let finished = started.elapsed();
+            // Phase durations only, never paths or names.
+            tracing::debug!(
+                discover_us = discovered_at.as_micros(),
+                watch_us = watched_at.saturating_sub(discovered_at).as_micros(),
+                snapshot_us = loaded_at.saturating_sub(watched_at).as_micros(),
+                graph_us = finished.saturating_sub(loaded_at).as_micros(),
+                "load worker phases"
+            );
+            (discover.then_some(discovered), stream, result)
+        });
         let task = cx.spawn(async move |this, cx| {
-            let (resolved, stream, result) = cx
-                .background_executor()
-                .spawn(async move {
-                    let discovered = if discover {
-                        match backend.discover_repository(&target_repo.path) {
-                            Ok(found) => found,
-                            Err(error) => return (None, None, Err(error)),
-                        }
-                    } else {
-                        target_repo
-                    };
-                    let stream = if subscribe {
-                        live::Stream::open(backend.as_ref(), &discovered)
-                    } else {
-                        None
-                    };
-                    let result = backend.load_snapshot(&discovered).map(|snapshot| {
-                        let graph = previous
-                            .and_then(|(history, graph)| {
-                                std::ptr::eq(history.commits(), snapshot.history.commits())
-                                    .then_some(graph)
-                            })
-                            .unwrap_or_else(|| {
-                                Arc::new(build_commit_graph(snapshot.history.commits()))
-                            });
-                        (snapshot, graph)
-                    });
-                    (discover.then_some(discovered), stream, result)
-                })
-                .await;
+            let (resolved, stream, result) = work.await;
 
             let _ = this.update(cx, |view, cx| {
                 if view.request_generation != generation
@@ -151,10 +244,15 @@ impl WorkspaceView {
                 } else {
                     target_id
                 };
+                let accepting = std::time::Instant::now();
                 if let Some(stream) = stream {
                     view.attach_stream(target_id.clone(), stream, cx);
                 }
                 view.apply_background_result(&target_id, generation, result, cx);
+                tracing::debug!(
+                    accept_us = accepting.elapsed().as_micros(),
+                    "snapshot accepted on the UI thread"
+                );
             });
         });
 
@@ -212,6 +310,7 @@ impl WorkspaceView {
                     self.persist(move || record(&path), cx);
                 }
                 let snapshot_id = snapshot.summary.id.clone();
+                let manual = self.manual_refresh_generation == Some(generation);
                 self.cached_commit_graph = graph;
                 let previous_file = self
                     .state
@@ -252,6 +351,7 @@ impl WorkspaceView {
                     self.clear_diff_cache();
                 }
                 self.sync_selected_diff(cx);
+                self.refresh_github_link(manual, cx);
             }
             Err(error) => {
                 tracing::warn!("repository load failed");
@@ -422,8 +522,10 @@ impl WorkspaceView {
                 view.diff_loading = false;
                 match result {
                     Ok(detail) => {
-                        view.set_cached_diff(detail.file_preview(0), cx);
+                        // Store the detail first: the displayed file's language comes from it.
+                        let preview = detail.file_preview(0).clone();
                         view.loaded_commit_detail = Some(detail);
+                        view.set_cached_diff(&preview, cx);
                         view.diff_error = None;
                     }
                     Err(err) => {

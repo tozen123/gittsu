@@ -146,9 +146,16 @@ impl WorkspaceView {
         if !self.live.pending
             || self.operation.is_some()
             || self.state.load_state().is_loading()
+            // Dialogs that hold user input or a sign-in wait; a reload would close them.
             || matches!(
                 self.dialog,
-                Some(DialogState::Clone { .. } | DialogState::NewBranch { .. })
+                Some(
+                    DialogState::Clone { .. }
+                        | DialogState::NewBranch { .. }
+                        | DialogState::GitHubSignIn
+                        | DialogState::ConfirmGitHubSignOut
+                        | DialogState::Settings { .. }
+                )
             )
         {
             return;

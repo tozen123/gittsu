@@ -14,6 +14,8 @@ Fast, pure, deterministic tests verifying:
 - Selection invalidation when the selected file disappears after refresh.
 - Failure state transitions never producing a misleading clean-repository state.
 - Deterministic `MockGitBackend` fixtures with per-repository call recording.
+- Forge contracts: GitHub remote mapping for HTTPS, `ssh://`, `git://` and scp-style URLs with and without `.git`, rejection of lookalike hosts and malformed paths, the upstream-then-origin-then-unique remote choice, encoded branch links, and redacted `Debug` for tokens, device codes and remote URLs.
+- Syntax lexing: sorted keyword tables, language detection, token kinds per language family, comment and string state carried across lines on each diff side, char-boundary safety for every language and starting state, and the overlong-line limit.
 
 ### 2. Real Git Integration Tests (`gittsu-git`)
 Test Git commands run inside disposable directories with isolated configuration (ignoring user global/system Git config via `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL` pointing to a temporary file).
@@ -32,6 +34,11 @@ Covered scenarios:
 - Unborn branch (fresh `git init` with no commits) and detached `HEAD`.
 - Compare porcelain status plus bytes of the index, HEAD, main branch ref, configuration and selected tracked and untracked files before and after inspection.
 - Staged and unstaged diff sides of a partially staged file computed independently.
+- Remote fetch URLs listed in name order with `.git/config` bytes unchanged.
+
+`gittsu-github` runs `GitHubClient` against a scripted local HTTP server, one reply per connection, with no network access. Tests cover every device-flow outcome including `slow_down`, `ETag` revalidation with `304` reuse, cache entries scoped to the token, refusal until an exhausted rate limit resets, status mapping (401, 404, 403 with an empty limit, 429, 500), HTML error pages and malformed JSON, unreachable hosts reported without the URL, encoded pull request heads, combined statuses and check runs, and bounded pagination. Each test checks a synthetic token marker is absent from errors and `Debug`.
+
+`gittsu-platform` round-trips a disposable Windows Credential Manager entry (`gittsu-test`, removed even when an assertion fails) and checks that errors never echo stored bytes.
 
 `tests/cli_operations.rs` exercises `CliGitOperations` against sandboxed repositories with an isolated global config (`GIT_CONFIG_GLOBAL` pointing at a temporary file, `GIT_CONFIG_NOSYSTEM=1`) and local bare remotes, so no network or user configuration is involved:
 - Staging/unstaging files (including glob-like names such as `new file [1].txt`) and unstaging before the first commit.
@@ -68,7 +75,10 @@ Exercise GPUI controls through their actual click or keyboard paths. Inspect bou
 | Menu edges | At 900 x 460 with the widest sidebar, verify branch menu bounds and select a remote branch. Check that the menu closes and the selected branch reaches the backend. |
 | Open Repository | Click the welcome button with an injected nested folder and a real temporary Git checkout. Verify the discovered root, snapshot and live edits. Exercise the repository menu with 20 entries at 960 × 480, the app menu, Ctrl+O and cancellation. Interleave a refresh before picker completion. A later explicit selection must win even after navigating back to the origin. |
 | Compact workspace | Check the commit label bounds at minimum sidebar width with a long branch. Click Fetch when synchronized and Push when ahead. Check badge visibility, success in the bottom bar, expandable errors, dismissal and a fork already containing HEAD. Verify the status bar has no diff switch. Click Split in both file and commit headers. |
-| Diffs | Check visible rows in both modes, pairing and padding, an insertion of 200,000 lines, no eager split index, mode reuse and invalidation during a repository switch. |
+| Diffs | Check visible rows in both modes, pairing and padding, an insertion of 200,000 lines, no eager split index, mode reuse and invalidation during a repository switch. A small known-language diff is highlighted in its first frame. A large diff renders plain, indexes on a worker and drops a result made stale by a selection or repository switch. |
+| Filters | At 900 × 460 with the narrowest sidebar, type into the Changes filter, measure the shown rows below the field and header, click a non-default match and verify selection. Check that the header checkbox and Discard touch only shown files, the filter survives refresh, Escape clears it and each repository keeps its own text. In History, verify that subject, author and SHA prefix filters hide the graph and report loaded matches. |
+| GitHub | Use `MockForgeClient` and an in-memory credential store. Assert no recorded request while signed out or for a non-GitHub remote. Drive sign-in through the app menu: code shown, Copy Code fills the clipboard, Open GitHub opens the verification page, polls wait for the interval and `slow_down`, Cancel stops polling, denial offers Try Again, success saves the token. At 900 × 460 measure the pull request badge, click it and the branch-menu links and check the opened URLs. A live refresh reuses the lookup and a manual refresh repeats it. A rejected token at restore or during a lookup signs out and clears the store. A rate limit keeps the sign-in, and a network failure at restore keeps it until a manual refresh names the account. A local file change while the sign-in dialog is open waits until the dialog closes, so polling continues. A late lookup after a repository switch, or with an older generation, never changes the shown pull request. The clone picker lists, filters and fills the URL and destination. |
+| Find in diff | Open with Ctrl+F, type, and step with Enter, Shift+Enter, F3, Shift+F3 and the bar buttons, including wrapping. Verify that each current match row is laid out below the bar in Unified and Split. Escape returns focus to the diff. Switch files while a search is queued and expect only results for the new diff. |
 | Activity | Verify failed refresh overrides earlier success, retry restores activity, clone records the destination, and repository switching restores the correct session. |
 
 ### 4. Regression matrix for changes to repository operations
