@@ -24,7 +24,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
-    time::Duration,
 };
 
 use crate::GixGitBackend;
@@ -34,9 +33,6 @@ use crate::review::{discard_review, git_path, hunk_review, stale};
 /// Oldest supported Git release (`major`, `minor`): `switch`/`restore` and
 /// `--pathspec-from-file` for every command gittsu uses.
 pub const MIN_GIT_VERSION: (u32, u32) = (2, 30);
-
-/// How often a running command is checked for completion and cancellation.
-const POLL_INTERVAL: Duration = Duration::from_millis(40);
 
 /// Maximum stderr bytes retained for diagnostics (the tail is kept).
 const MAX_DIAGNOSTIC_BYTES: usize = 64 * 1024;

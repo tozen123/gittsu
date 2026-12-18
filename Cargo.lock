@@ -1873,6 +1873,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tracing",
+ "wait-timeout",
 ]
 
 [[package]]

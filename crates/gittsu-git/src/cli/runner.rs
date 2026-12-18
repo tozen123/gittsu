@@ -1,17 +1,38 @@
 //! Pipe drainage, bounded diagnostics, progress and child process lifetime.
-use super::{
-    CliGitOperations, MAX_DIAGNOSTIC_BYTES, POLL_INTERVAL, classify_failure, hide_console_window,
-};
+use super::{CliGitOperations, MAX_DIAGNOSTIC_BYTES, classify_failure, hide_console_window};
 use gittsu_core::{CancellationToken, GitError, OperationContext, OperationProgress, ProgressSink};
 use std::{
     ffi::{OsStr, OsString},
     io::{Read, Write},
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{Arc, Mutex, PoisonError},
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+const CANCEL_INTERVAL: Duration = Duration::from_millis(40);
+
+// The runner takes any piped stdin before waiting. On Windows the process
+// handle signals exit immediately, even during a long timeout.
+#[cfg(windows)]
+fn wait_for_exit(child: &mut Child, timeout: Duration) -> std::io::Result<Option<ExitStatus>> {
+    wait_timeout::ChildExt::wait_timeout(child, timeout)
+}
+
+// Keep portable polling without installing a process-wide SIGCHLD handler.
+#[cfg(not(windows))]
+fn wait_for_exit(child: &mut Child, timeout: Duration) -> std::io::Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let status = child.try_wait()?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if status.is_some() || remaining.is_zero() {
+            return Ok(status);
+        }
+        std::thread::sleep(remaining.min(CANCEL_INTERVAL));
+    }
+}
 
 pub(super) fn version_output(program: &std::path::Path) -> Result<String, GitError> {
     let failed = || GitError::GitUnavailable {
@@ -35,21 +56,19 @@ pub(super) fn version_output(program: &std::path::Path) -> Result<String, GitErr
             .map(|_| version);
         let _ = send.send(result);
     });
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) => return Err(failed()),
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(POLL_INTERVAL),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(failed());
-            }
+    let timeout = Duration::from_secs(2);
+    let deadline = Instant::now() + timeout;
+    match wait_for_exit(&mut child, timeout) {
+        Ok(Some(status)) if status.success() => {}
+        Ok(Some(_)) => return Err(failed()),
+        Ok(None) | Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(failed());
         }
     }
     let output = receive
-        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .map_err(|_| failed())?
         .map_err(|_| failed())?;
     Ok(output.trim().to_owned())
@@ -199,7 +218,7 @@ impl GitCommand<'_> {
             return Err(GitError::OperationCancelled);
         };
         // A hook may retain inherited descriptors after the parent exits.
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(2);
         while ![
             stdin_writer.as_ref().is_none_or(JoinHandle::is_finished),
             stdout_reader.as_ref().is_none_or(JoinHandle::is_finished),
@@ -208,7 +227,7 @@ impl GitCommand<'_> {
         .into_iter()
         .all(std::convert::identity)
         {
-            if std::time::Instant::now() >= deadline || ctx.cancel.is_cancelled() {
+            if Instant::now() >= deadline || ctx.cancel.is_cancelled() {
                 if status.success() {
                     return Ok(CommandOutput { stdout: Vec::new() });
                 }
@@ -268,9 +287,14 @@ fn join_quietly<T>(handle: Option<JoinHandle<T>>) {
 fn wait_or_cancel(
     child: &mut Child,
     cancel: &CancellationToken,
-) -> Result<Option<std::process::ExitStatus>, GitError> {
+) -> Result<Option<ExitStatus>, GitError> {
     loop {
-        match child.try_wait() {
+        let timeout = if cancel.is_cancelled() {
+            Duration::ZERO
+        } else {
+            CANCEL_INTERVAL
+        };
+        match wait_for_exit(child, timeout) {
             Ok(Some(status)) => return Ok(Some(status)),
             Ok(None) => {}
             Err(err) => {
@@ -290,7 +314,6 @@ fn wait_or_cancel(
             })?;
             return Ok((!killed || status.success()).then_some(status));
         }
-        std::thread::sleep(POLL_INTERVAL);
     }
 }
 
@@ -384,6 +407,31 @@ pub fn parse_progress_line(line: &str) -> Option<OperationProgress> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn process_exit_wakes_a_bounded_wait() -> std::io::Result<()> {
+        let mut command = Command::new("git");
+        hide_console_window(&mut command);
+        let mut child = command
+            .args(["hash-object", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        // Hold Git at EOF until we have exercised a cancellation interval.
+        let input = child.stdin.take();
+        assert!(wait_for_exit(&mut child, CANCEL_INTERVAL)?.is_none());
+        drop(input);
+
+        // Exaggerate the interval so this detects sleeping for the entire
+        // timeout without depending on sub-40 ms scheduling in CI.
+        let start = Instant::now();
+        let status = wait_for_exit(&mut child, Duration::from_secs(5))?;
+        assert!(status.is_some_and(|exit| exit.success()));
+        assert!(start.elapsed() < Duration::from_secs(3));
+        Ok(())
+    }
+
     #[test]
     fn completed_success_wins_over_late_cancellation() -> std::io::Result<()> {
         let mut command = Command::new("git");

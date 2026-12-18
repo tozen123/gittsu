@@ -25,35 +25,30 @@ pub(crate) struct CachedHistory {
     root: PathBuf,
     head_ref: Option<String>,
     head: gix::ObjectId,
-    refs_fingerprint: Vec<(String, gix::ObjectId)>,
+    refs_fingerprint: Vec<(gix::ObjectId, String)>,
     history: CommitHistory,
 }
 
 struct RefSnapshot {
     incomplete: bool,
     head_ref: Option<String>,
-    refs_by_commit: HashMap<gix::ObjectId, Vec<CommitRef>>,
-    fingerprint: Vec<(String, gix::ObjectId)>,
+    fingerprint: Vec<(gix::ObjectId, String)>,
 }
 
-fn collect_refs(repo: &gix::Repository, head_id: gix::ObjectId) -> RefSnapshot {
+fn collect_refs(repo: &gix::Repository) -> RefSnapshot {
     let name = repo.head_name();
     let mut incomplete = name.is_err();
     let head_ref = name.ok().flatten().map(|name| name.as_bstr().to_string());
 
-    let mut refs_by_commit: HashMap<gix::ObjectId, Vec<CommitRef>> = HashMap::new();
-    let mut fingerprint: Vec<(String, gix::ObjectId)> = Vec::new();
-
-    if head_ref.is_none() {
-        refs_by_commit.entry(head_id).or_default().push(CommitRef {
-            kind: CommitRefKind::Head,
-            name: "HEAD".to_owned(),
-        });
-    }
+    let mut fingerprint = Vec::new();
 
     if let Ok(platform) = repo.references()
         && let Ok(iter) = platform.all()
+        && let Ok(packed) = repo.refs.cached_packed_buffer()
     {
+        // Avoid checking packed-refs on disk for every peel. Capture the name
+        // before peeling, since following a symbolic ref changes its name.
+        let packed = packed.as_ref().map(|buffer| &***buffer);
         for item in iter {
             let Ok(mut reference) = item else {
                 incomplete = true;
@@ -63,57 +58,79 @@ fn collect_refs(repo: &gix::Repository, head_id: gix::ObjectId) -> RefSnapshot {
             if full_name.starts_with("refs/remotes/") && full_name.ends_with("/HEAD") {
                 continue;
             }
-            let Ok(peeled) = reference.peel_to_id() else {
+            let Ok(peeled) = reference.peel_to_id_packed(packed) else {
                 incomplete = true;
                 continue;
             };
-            let oid = peeled.detach();
-
-            let commit_ref = if let Some(branch) = full_name.strip_prefix("refs/heads/") {
-                let kind = if head_ref.as_deref() == Some(full_name.as_str()) {
-                    CommitRefKind::Head
-                } else {
-                    CommitRefKind::LocalBranch
-                };
-                Some(CommitRef {
-                    kind,
-                    name: branch.to_owned(),
-                })
-            } else if let Some(tag) = full_name.strip_prefix("refs/tags/") {
-                Some(CommitRef {
-                    kind: CommitRefKind::Tag,
-                    name: tag.to_owned(),
-                })
-            } else {
-                full_name
-                    .strip_prefix("refs/remotes/")
-                    .map(|remote| CommitRef {
-                        kind: CommitRefKind::RemoteBranch,
-                        name: remote.to_owned(),
-                    })
-            };
-
-            if let Some(label) = commit_ref {
-                fingerprint.push((full_name, oid));
-                refs_by_commit.entry(oid).or_default().push(label);
+            if full_name.starts_with("refs/heads/")
+                || full_name.starts_with("refs/tags/")
+                || full_name.starts_with("refs/remotes/")
+            {
+                fingerprint.push((peeled.detach(), full_name));
             }
         }
     } else {
         incomplete = true;
     }
 
-    fingerprint.sort();
-    for labels in refs_by_commit.values_mut() {
-        labels.sort();
-        labels.dedup();
-    }
-
+    // Group by object ID so only sampled commits need display labels.
+    fingerprint.sort_unstable();
     RefSnapshot {
         incomplete,
         head_ref,
-        refs_by_commit,
         fingerprint,
     }
+}
+
+fn history_labels(
+    snapshot: &RefSnapshot,
+    commit: gix::ObjectId,
+    head_id: gix::ObjectId,
+) -> Vec<CommitRef> {
+    let mut labels = Vec::new();
+    if snapshot.head_ref.is_none() && commit == head_id {
+        labels.push(CommitRef {
+            kind: CommitRefKind::Head,
+            name: "HEAD".to_owned(),
+        });
+    }
+    let start = snapshot.fingerprint.partition_point(|(id, _)| *id < commit);
+    for (oid, full_name) in &snapshot.fingerprint[start..] {
+        if *oid != commit {
+            break;
+        }
+        let commit_ref = if let Some(branch) = full_name.strip_prefix("refs/heads/") {
+            let kind = if snapshot.head_ref.as_deref() == Some(full_name.as_str()) {
+                CommitRefKind::Head
+            } else {
+                CommitRefKind::LocalBranch
+            };
+            Some(CommitRef {
+                kind,
+                name: branch.to_owned(),
+            })
+        } else if let Some(tag) = full_name.strip_prefix("refs/tags/") {
+            Some(CommitRef {
+                kind: CommitRefKind::Tag,
+                name: tag.to_owned(),
+            })
+        } else {
+            full_name
+                .strip_prefix("refs/remotes/")
+                .map(|remote| CommitRef {
+                    kind: CommitRefKind::RemoteBranch,
+                    name: remote.to_owned(),
+                })
+        };
+
+        if let Some(label) = commit_ref {
+            labels.push(label);
+        }
+    }
+
+    labels.sort_unstable();
+    labels.dedup();
+    labels
 }
 
 pub(crate) fn cached_history(
@@ -122,7 +139,7 @@ pub(crate) fn cached_history(
     cache: &std::sync::Mutex<Option<CachedHistory>>,
 ) -> CommitHistory {
     let head = repo.head().ok().and_then(|h| h.id().map(gix::Id::detach));
-    let snapshot = head.map(|id| collect_refs(repo, id));
+    let snapshot = head.map(|_| collect_refs(repo));
 
     if let (Some(id), Some(ref_snap)) = (head, snapshot.as_ref())
         && !ref_snap.incomplete
@@ -186,7 +203,7 @@ fn load_commit_history_with_refs(
         return Ok((CommitHistory::Available(Arc::from(Vec::new())), None));
     };
 
-    let mut ref_snap = precomputed.unwrap_or_else(|| collect_refs(repo, head_id.detach()));
+    let ref_snap = precomputed.unwrap_or_else(|| collect_refs(repo));
 
     // Other local tips are labels. Seeding them here can exhaust the bounded
     // sample before even the first few parents of HEAD have been visited.
@@ -219,7 +236,7 @@ fn load_commit_history_with_refs(
         let full_id = info.id.to_string();
         let short_id = info.id.to_hex_with_len(7).to_string();
         let parents: Vec<String> = commit.parent_ids().map(|id| id.to_string()).collect();
-        let refs = ref_snap.refs_by_commit.remove(&info.id).unwrap_or_default();
+        let refs = history_labels(&ref_snap, info.id, head_id.detach());
 
         let message_raw = String::from_utf8_lossy(commit.message_raw_sloppy()).into_owned();
         let (summary, body) = split_commit_message(&message_raw);

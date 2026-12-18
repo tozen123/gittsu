@@ -35,6 +35,7 @@ Covered scenarios:
 - Compare porcelain status plus bytes of the index, HEAD, main branch ref, configuration and selected tracked and untracked files before and after inspection.
 - Staged and unstaged diff sides of a partially staged file computed independently.
 - Remote fetch URLs listed in name order with `.git/config` bytes unchanged.
+- Packed remote refs, symbolic aliases and nested tags keep their labels. An unchanged refresh reuses history, moving a ref updates the labels, and a broken target reports partial history until repaired.
 
 `gittsu-github` runs `GitHubClient` against a scripted local HTTP server, one reply per connection, with no network access. Tests cover every device-flow outcome including `slow_down`, `ETag` revalidation with `304` reuse, cache entries scoped to the token, refusal until an exhausted rate limit resets, status mapping (401, 404, 403 with an empty limit, 429, 500), HTML error pages and malformed JSON, unreachable hosts reported without the URL, encoded pull request heads, combined statuses and check runs, and bounded pagination. Each test checks a synthetic token marker is absent from errors and `Debug`.
 
@@ -50,6 +51,7 @@ Covered scenarios:
 - Diverged pull and outdated push rejected as `SyncRejected`; push without a remote.
 - Clone into a non-empty folder refused; failed clones clean up.
 - Cancellation of a hanging remote operation (`GIT_SSH_COMMAND` that sleeps) returns promptly with `OperationCancelled`.
+- On Windows, hold Git open on stdin through a cancellation interval, then verify that process exit wakes a longer bounded wait. A successful exit still wins over late cancellation.
 
 Unit tests cover Git version parsing, progress-line parsing, error classification, stderr buffering, and pathspec batching.
 

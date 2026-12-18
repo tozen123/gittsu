@@ -9,7 +9,9 @@
 | `GitBackend` | `discover_repository`, `watch_repository`, `load_snapshot`, `load_file_diff`, `load_commit_detail`, `load_branches`, `load_remotes` | `GixGitBackend` |
 | `GitOperations` | `stage_paths`, `unstage_paths`, `apply_hunk`, `review_discard`, `discard_changes`, `commit`, `create_branch`, `switch_branch`, `fetch`, `pull`, `push`, `clone_repository` | `CliGitOperations` |
 
-The snapshot includes recent history. Each read opens a worker-local `gix::Repository`. Only immutable results and a mutex-protected single-entry history cache are shared. The cache key includes the worktree root, full HEAD object ID, symbolic HEAD name and sorted branch, remote and tag targets. A failed ref scan bypasses the cache and reports incomplete labels alongside usable history. Failures remain retryable. An external change to history behind an unchanged tip, such as deepening a shallow clone, may require reopening the app.
+The snapshot includes recent history. Each read opens a worker-local `gix::Repository`. Only immutable results and a mutex-protected single-entry history cache are shared. The cache key includes the worktree root, full HEAD object ID, symbolic HEAD name and sorted pairs of peeled object ID and full ref name for branches, remotes and tags. Each scan reuses one packed-refs buffer for peeling and retains symbolic aliases under their original names. A failed ref scan bypasses the cache and reports incomplete labels alongside usable history. Failures remain retryable.
+
+On a cache hit the backend reuses the shared history. On a miss it looks up labels by object ID only for commits in the sample. An external change to history behind an unchanged tip, such as deepening a shallow clone, may require reopening the app.
 
 ## Reading status and previews
 
@@ -69,6 +71,8 @@ Refusal leaves the draft intact and requests refresh. A confirmed successful exi
 **Event filtering.** Classify bounded batches on a worker before discarding path detail. Suppress only proven ignored, untracked output, including bursts beyond one batch. Check tracked descendants before suppressing directories. Preserve real overflow and rescan signals. Mixed or uncertain batches must trigger a read. Reuse a completed working diff only for unrelated changes with unchanged repository, selection, side and relevant inputs. Treat rename endpoints, directory overlap, index, HEAD, attributes, filter configuration, manual and post-write reads, missing evidence and errors as invalidations. Matching status flags alone cannot detect rewritten bytes.
 
 ## Process lifetime and diagnostics
+
+On Windows, Git detection and commands wait on the process handle so exit wakes the worker immediately. Commands check for cancellation at most 40 ms apart while waiting. Other platforms retain bounded polling.
 
 The startup probe expects Git 2.30 or newer and waits up to two seconds for detection before enabling read-only fallback. Configuration such as hooks, signing, filters, credential helpers and SSH agents still applies. `GIT_TERMINAL_PROMPT=0` disables Git's terminal prompts. A helper may need separate configuration.
 

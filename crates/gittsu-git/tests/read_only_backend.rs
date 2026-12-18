@@ -648,6 +648,64 @@ fn ancestor_tip_follows_descendants_and_ref_changes_invalidate_history() -> Resu
 }
 
 #[test]
+fn packed_history_preserves_symbolic_names_and_rechecks_targets() -> Result<(), GitError> {
+    let repo = TempRepo::init();
+    repo.write_file("a", "base");
+    repo.commit_all("base");
+    repo.git(&["tag", "-a", "release", "-m", "base"]);
+    repo.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    repo.write_file("a", "tip");
+    repo.commit_all("tip");
+    repo.git(&["pack-refs", "--all"]);
+    repo.git(&["tag", "-a", "nested", "-m", "nested", "release"]);
+    repo.git(&[
+        "symbolic-ref",
+        "refs/heads/alias",
+        "refs/remotes/origin/topic",
+    ]);
+    repo.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/topic",
+    ]);
+
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(repo.path())?;
+    let first = backend.load_snapshot(&summary)?;
+    assert!(matches!(first.history, CommitHistory::Available(_)));
+    let base = &first.history.commits()[1];
+    assert_eq!(base.refs.len(), 4);
+    for name in ["release", "nested", "origin/topic", "alias"] {
+        assert!(base.refs.iter().any(|label| label.name == name));
+    }
+    let warm = backend.load_snapshot(&summary)?;
+    assert!(std::ptr::eq(
+        first.history.commits(),
+        warm.history.commits()
+    ));
+
+    repo.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    let moved = backend.load_snapshot(&summary)?;
+    let commits = moved.history.commits();
+    for name in ["origin/topic", "alias"] {
+        assert!(commits[0].refs.iter().any(|label| label.name == name));
+        assert!(!commits[1].refs.iter().any(|label| label.name == name));
+    }
+    repo.write_file(
+        ".git/refs/remotes/origin/topic",
+        "1111111111111111111111111111111111111111\n",
+    );
+    let broken = backend.load_snapshot(&summary)?;
+    assert!(matches!(broken.history, CommitHistory::Partial { .. }));
+    assert_eq!(broken.history.commits()[1].refs.len(), 2);
+    repo.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    let restored = backend.load_snapshot(&summary)?;
+    assert!(matches!(restored.history, CommitHistory::Available(_)));
+    assert_eq!(restored.history.commits(), commits);
+    Ok(())
+}
+
+#[test]
 fn history_limit_is_visible_only_when_another_commit_exists() -> Result<(), GitError> {
     use std::io::Write;
     use std::process::Stdio;

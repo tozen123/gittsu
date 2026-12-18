@@ -24,6 +24,29 @@ Compare baseline and candidate release builds on the same machine, display scale
 2. Count snapshots and selected diff loads after startup for idle, an ignored burst exceeding 256 paths, 50 saves to an unrelated file and 50 selected-file rewrites. Record event loss and time to the final accepted content. Require no idle scans or reads for proven ignored output, no redundant diff for proven unrelated saves and fresh content after relevant changes. Report conservative fallback reads separately.
 3. Scroll the visible Changes list through 10,000 files, History through 200 commits and both diff modes through a large contiguous insertion and 10,000 fragmented hunks. Repeat the same input sequence and duration per build. Verify a non-default row remains selectable after scrolling. Record frame count, median and p95 frame intervals and frames exceeding the display interval using a desktop profiler. Separate initial projection and mode-switch cost from steady scrolling. Report unmeasured cases explicitly. Startup callbacks and projection microbenchmarks cannot establish scrolling FPS.
 
+### Packed history on Windows, December 18, 2026
+
+Compared the existing release executable at `cb1e7af` with the working tree on Windows 11 Home, i5-13420H and Rust 1.100.1. A disposable checkout contained 2,000 linear commits and 2,000 packed remote-tracking refs, each pointing to a distinct commit. Both builds used the same checkout and fresh isolated profiles. Alternating the launch order across pairs, run each executable hidden with `--smoke-exit-ms 4500` and Git debug logging. Write one untracked file after the first snapshot and read `history_us` from both snapshot phase records.
+
+| Measurement | Original median (range) | Updated median (range) |
+| --- | ---: | ---: |
+| Initial history | 106.9 ms (77.9–116.6) | 12.1 ms (11.1–15.5) |
+| Unchanged history after an edit | 105.1 ms (75.0–131.7) | 14.1 ms (7.7–18.3) |
+| Launch to first accepted snapshot | 472 ms (388–565) | 344 ms (300–393) |
+
+Each column uses five warm launches after compilation finished. The first launch per build took 645 ms and 382 ms respectively to accept the snapshot. All 12 launches in this batch succeeded. An earlier original-build launch timed out at 30 seconds during verification, and a subsequent full batch overlapped debug linking. Both were excluded from this batch. The timeout cause is unresolved. Hidden launches do not measure a visible frame or scrolling. Smaller ref sets may show much less benefit.
+
+### Windows Git process waits, December 18, 2026
+
+The previous Git runner slept 40 ms between exit checks. A Windows subprocess probe compared that loop with a bounded process-handle wait on the same machine. Each case used one warm-up and ten measured runs of real Git. The fetch used a disposable local remote with no new objects. The probe compared the Windows process exit timestamp with the time the caller observed completion.
+
+| Command | Median delay with polling (range) | Median delay with bounded waits (range) |
+| --- | ---: | ---: |
+| `git --version` | 33.2 ms (2.0–42.1) | 0.8 ms (0.3–1.0) |
+| `git fetch --prune --progress -- origin` | 27.1 ms (9.3–38.5) | 1.0 ms (0.2–5.0) |
+
+These figures isolate the wait strategy in a separate probe. They exclude time spent in Git, network transfer, pipe drainage and the subsequent repository refresh. The runner tests exercise timeout, wakeup and late cancellation directly.
+
 ### 0.5.0 Windows measurements, December 18, 2026
 
 The 0.5.0 working tree based on `afd6760` ran on the same i5-13420H laptop with Rust 1.100.1. The release executable measured 14,763,008 bytes, up 143,360 bytes from 0.4.2 for syntax highlighting, filters and find. Five hidden launches per size used `./scripts/smoke.ps1 -Hidden -LiveChanges -DelayMs 7000 -Files 500` and `-Files 10000`. Every launch recorded exactly two snapshots after 50 external writes.
