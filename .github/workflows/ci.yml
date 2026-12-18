@@ -57,10 +57,10 @@ jobs:
         run: ./scripts/smoke.ps1 -LiveChanges -DelayMs 7000
 
   windows-msrv:
-    name: Windows workspace on Rust 1.95
+    name: Windows workspace on Rust 1.100
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: dtolnay/rust-toolchain@1.100.0
       - uses: Swatinem/rust-cache@v2
-      - run: cargo +1.95.0 check --workspace --all-targets --locked
+      - run: cargo +1.100.0 check --workspace --all-targets --locked

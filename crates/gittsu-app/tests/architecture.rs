@@ -20,6 +20,27 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+#[test]
+fn windows_ci_checks_the_declared_minimum_rust_version() {
+    let workflow = fs::read_to_string(workspace_root().join(".github/workflows/ci.yml"))
+        .expect("read CI workflow");
+    let minimum = env!("CARGO_PKG_RUST_VERSION");
+    let toolchain = format!("{minimum}.0");
+    let job = workflow
+        .split_once("  windows-msrv:")
+        .expect("Windows minimum Rust job")
+        .1;
+    for step in [
+        format!("- uses: dtolnay/rust-toolchain@{toolchain}"),
+        format!("- run: cargo +{toolchain} check --workspace --all-targets --locked"),
+    ] {
+        assert!(
+            job.lines().any(|line| line.trim() == step),
+            "missing {step}"
+        );
+    }
+}
+
 fn normal_dependencies_by_crate() -> HashMap<String, HashSet<String>> {
     let metadata = MetadataCommand::new()
         .manifest_path(workspace_root().join("Cargo.toml"))

@@ -405,8 +405,7 @@ impl GitOperations for CliGitOperations {
             .args(["rev-parse", "--short", "HEAD"])
             .run(ctx)
             .ok()
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-            .unwrap_or_default();
+            .map_or_default(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
         Ok(CommitOutcome { short_id })
     }
 
@@ -632,8 +631,7 @@ impl GitOperations for CliGitOperations {
             .args(["rev-parse", "--short", "HEAD"])
             .run(ctx)
             .ok()
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-            .unwrap_or_default();
+            .map_or_default(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
         Ok(CommitOutcome { short_id })
     }
 

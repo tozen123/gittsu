@@ -14,8 +14,7 @@ impl WorkspaceView {
             .services
             .default_clone_dir
             .as_ref()
-            .map(|dir| dir.display().to_string())
-            .unwrap_or_default();
+            .map_or_default(|dir| dir.display().to_string());
         self.inputs
             .clone_url
             .update(cx, |input, cx| input.set_text("", cx));

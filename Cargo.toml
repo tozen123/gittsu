@@ -14,7 +14,8 @@ default-members = ["crates/gittsu-app"]
 [workspace.package]
 version = "0.5.0"
 edition = "2024"
-rust-version = "1.95"
+# GPUI 0.3.0 uses std::mem::DropGuard and str::trim_prefix.
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/gittsu/gittsu"
 

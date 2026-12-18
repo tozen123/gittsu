@@ -128,7 +128,9 @@ cargo build --workspace --locked
 cargo build --release -p gittsu-app --locked
 ```
 
-CI also builds public docs with `RUSTDOCFLAGS=-D warnings`. A second Windows job checks the workspace on Rust 1.95. gittsu targets Windows only for now, so CI has no Linux or macOS jobs. A job definition alone is not a passing result. The size-optimized profile is opt-in only.
+CI also builds public docs with `RUSTDOCFLAGS=-D warnings`. A second Windows job runs `cargo +1.100.0 check --workspace --all-targets --locked` to verify the minimum Rust version against the locked dependencies. GPUI 0.3.0 and its macros use `std::mem::DropGuard` and `str::trim_prefix`, both stable since Rust 1.100. Keep the job and workspace minimum in sync when changing dependencies.
+
+gittsu targets Windows only for now, so CI has no Linux or macOS jobs. A job definition alone is not a passing result. The size-optimized profile is opt-in only.
 
 ### 6. Desktop and performance checks
 
