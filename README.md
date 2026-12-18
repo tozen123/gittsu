@@ -28,18 +28,14 @@ Fast, Lightweight, alternative for GitHub Desktop
 
 Linux and macOS releases are coming soon, once the core functionality is working and tested on Windows.
 
-## GitHub
-
-gittsu signs in to GitHub with the OAuth device flow, so it needs the client ID of a GitHub OAuth App with device flow enabled. Set `GITTSU_GITHUB_CLIENT_ID` when building, or in the environment when starting gittsu. Without it the GitHub controls stay hidden.
-
-After `Sign in to GitHub…` in the application menu, the toolbar shows the open pull request for your branch and its check state. The clone dialog lists your repositories. The branch menu offers `Open on GitHub` and `Create Pull Request`, which also work while signed out. gittsu requests the `repo` scope, which private pull requests and checks require. GitHub grants that scope write access, but gittsu only reads. The token is stored in Windows Credential Manager.
-
 ## Known Limitations
 
-- History shows up to 200 recent commits; inline commit previews cover up to 50 files (capped at 8 MiB / 200,000 lines aggregate, 1 MiB per single file side).
-- Hunk staging works on modified files; new, deleted, and renamed files are staged whole.
-- Merge/rebase conflict resolution, stash and branch deletion are not implemented yet.
-- Pull requests are found in the repository the branch pushes to. A pull request from a fork into another repository is not shown yet.
+- **Platform.** Gittsu currently supports Windows 10 and 11. Without Git 2.30 or newer, you can browse repositories in read-only mode.
+- **History.** The app shows up to 200 commits reachable from `HEAD`. Merge previews compare the merge commit with its first parent.
+- **Diff previews.** Each commit lists all changed files, but previews cover at most 50 files, 8 MiB and 200,000 lines in total. Each side of a file diff is limited to 1 MiB.
+- **Staging.** You can stage individual hunks in modified text files. Stage new, deleted and renamed files as whole files.
+- **Sync.** Pull supports fast-forward updates only. If branches diverge, use Git outside the app to merge or rebase and resolve conflicts.
+- **Repository management.** Use Git outside the app to manage stashes or delete branches.
 
 ## Privacy
 

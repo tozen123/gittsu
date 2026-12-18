@@ -27,6 +27,7 @@ gittsu follows strict Rust systems engineering practices focused on correctness,
 
 ## Documentation Requirements
 
+- Edit `README.md` only when the user explicitly requests a README change. Keep routine documentation updates in `docs/`.
 - `missing_docs = "warn"` is active across the workspace; all public modules, structs, enums, traits, and methods require concise rustdoc comments.
 - Fallible public functions must include an `# Errors` section documenting failure conditions.
 

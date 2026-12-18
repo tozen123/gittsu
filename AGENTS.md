@@ -37,6 +37,7 @@ Mandatory rules for all AI-assisted development sessions in this repository.
 - **Scope & discipline:**
   - Avoid unnecessary dependencies and speculative abstractions.
   - Update relevant documentation when architecture or behavior changes.
+  - Edit `README.md` only when the user explicitly requests a README change. Keep edits within the requested scope.
   - Add regression tests for every bug fixed.
 
 ## Preventing regressions
