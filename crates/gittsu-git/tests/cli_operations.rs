@@ -907,42 +907,6 @@ fn push_uses_reviewed_fork_and_rejects_configuration_changes() -> Result<(), Git
     Ok(())
 }
 
-#[cfg(unix)]
-#[test]
-fn native_file_names_remain_distinct_through_diff_and_stage() -> Result<(), GitError> {
-    use std::os::unix::ffi::OsStrExt;
-    let sandbox = Sandbox::new();
-    let repo = sandbox.repo("native", &[("init", "initial")]);
-    let ops = sandbox.ops();
-    let target = summary(&repo);
-    let ctx = OperationContext::detached();
-    let paths = [b"a\\b".as_slice(), b"a\xff", b"a\xfe"]
-        .map(|bytes| PathBuf::from(std::ffi::OsStr::from_bytes(bytes)));
-    for path in &paths {
-        fs::write(repo.join(path), "new\n").expect("write native path");
-    }
-    for path in &paths {
-        let snap = snapshot(&repo);
-        let change = snap
-            .changes
-            .iter()
-            .find(|c| c.path == *path)
-            .expect("native file");
-        let diff = GixGitBackend::new().load_file_diff(&target, change, DiffSide::Unstaged)?;
-        assert!(matches!(diff, FileDiff::Unified { .. }));
-        ops.stage_paths(&target, std::slice::from_ref(path), &ctx)?;
-        assert!(
-            snapshot(&repo)
-                .changes
-                .iter()
-                .any(|c| c.path == *path && c.staged == Some(FileStatus::Added))
-        );
-        ops.unstage_paths(&target, std::slice::from_ref(path), &ctx)?;
-        assert!(snapshot(&repo).changes.iter().all(|c| c.staged.is_none()));
-    }
-    Ok(())
-}
-
 #[test]
 fn local_cancellation_and_missing_nested_checkout_preserve_both_indexes() {
     let s = Sandbox::new();
@@ -1159,12 +1123,6 @@ fn hook_refusal_and_lost_id_after_success_have_distinct_commit_results() -> Resu
     let hook = |name: &str, body: &str| {
         let path = root.join(".git/hooks").join(name);
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write fixture hook");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-                .expect("enable fixture hook");
-        }
         path
     };
     let refusal = hook("pre-commit", "exit 1");

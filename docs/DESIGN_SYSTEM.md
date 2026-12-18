@@ -147,8 +147,6 @@ Strict 4px base grid: `4`, `8`, `12`, `16`, `20`, `24`, `32` logical pixels (`XS
 | Platform | Preferred | Guaranteed fallback (`DEFAULT_FONT_FAMILY`) |
 | --- | --- | --- |
 | Windows | `Cascadia Mono` | `Consolas` |
-| macOS | `SF Mono` | `Menlo` |
-| Linux | `JetBrains Mono`, `DejaVu Sans Mono` | `monospace` |
 
 How it is resolved and applied:
 
@@ -230,7 +228,7 @@ The summary strip shows the changed path count and line totals. Mark partial pre
 
 ## Split diff
 
-Changes and History share the mode selected in either diff header or with `Ctrl+Shift+D` (`Cmd+Shift+D` on macOS). Unified is the default. Split aligns paired changes, leaves a blank cell on the shorter side and shows context on both sides. Keep hunk actions on the same hunk in either layout. Show a preparation state until the selected split index is ready.
+Changes and History share the mode selected in either diff header or with `Ctrl+Shift+D`. Unified is the default. Split aligns paired changes, leaves a blank cell on the shorter side and shows context on both sides. Keep hunk actions on the same hunk in either layout. Show a preparation state until the selected split index is ready.
 
 ## Status and graph feedback
 

@@ -236,32 +236,13 @@ impl Typography {
         }
     }
 
-    /// Preferred monospaced font families for the current platform, best first.
+    /// Preferred monospaced font families on Windows, best first.
     ///
-    /// The last entry ships with every supported OS version and is the safe default.
-    #[cfg(target_os = "windows")]
+    /// The last entry ships with every supported Windows version and is the safe default.
     pub const FONT_FAMILY_CANDIDATES: &'static [&'static str] = &["Cascadia Mono", "Consolas"];
-    /// Preferred monospaced font families for the current platform, best first.
-    ///
-    /// The last entry ships with every supported OS version and is the safe default.
-    #[cfg(target_os = "macos")]
-    pub const FONT_FAMILY_CANDIDATES: &'static [&'static str] = &["SF Mono", "Menlo"];
-    /// Preferred monospaced font families for the current platform, best first.
-    ///
-    /// The last entry ships with every supported OS version and is the safe default.
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    pub const FONT_FAMILY_CANDIDATES: &'static [&'static str] =
-        &["JetBrains Mono", "DejaVu Sans Mono", "monospace"];
 
     /// Always-available fallback family (the last of [`Self::FONT_FAMILY_CANDIDATES`]).
-    #[cfg(target_os = "windows")]
     pub const DEFAULT_FONT_FAMILY: &'static str = "Consolas";
-    /// Always-available fallback family (the last of [`Self::FONT_FAMILY_CANDIDATES`]).
-    #[cfg(target_os = "macos")]
-    pub const DEFAULT_FONT_FAMILY: &'static str = "Menlo";
-    /// Always-available fallback family (the last of [`Self::FONT_FAMILY_CANDIDATES`]).
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    pub const DEFAULT_FONT_FAMILY: &'static str = "monospace";
 
     /// Picks the first [`Self::FONT_FAMILY_CANDIDATES`] entry present in `installed`.
     ///

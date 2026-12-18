@@ -76,9 +76,6 @@ const NEWLINE_SELECTION_WIDTH: f32 = 6.0;
 /// Returns the editing keybindings for [`CONTEXT`].
 #[must_use]
 pub fn keybindings() -> Vec<KeyBinding> {
-    #[cfg(target_os = "macos")]
-    let (select_all, paste, cut, copy) = ("cmd-a", "cmd-v", "cmd-x", "cmd-c");
-    #[cfg(not(target_os = "macos"))]
     let (select_all, paste, cut, copy) = ("ctrl-a", "ctrl-v", "ctrl-x", "ctrl-c");
     let context = Some(CONTEXT);
     vec![

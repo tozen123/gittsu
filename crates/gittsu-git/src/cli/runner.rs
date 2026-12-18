@@ -71,7 +71,6 @@ pub(super) struct GitCommand<'a> {
 
 // Git for Windows does not accept verbatim paths in its repository environment.
 pub(super) fn command_path(path: PathBuf) -> Result<PathBuf, GitError> {
-    #[cfg(windows)]
     {
         let native = path.to_str().ok_or_else(crate::review::stale)?;
         if let Some(unc) = native.strip_prefix(r"\\?\UNC\") {

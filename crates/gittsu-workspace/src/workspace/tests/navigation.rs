@@ -478,11 +478,7 @@ fn open_repository_routes_stay_reachable_with_twenty_recents(cx: &mut TestAppCon
     click(cx, "toolbar-app-menu");
     click(cx, "app-menu-open-repo");
     cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&first.id)));
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-o"
-    } else {
-        "ctrl-o"
-    });
+    cx.simulate_keystrokes("ctrl-o");
     cx.run_until_parked();
     cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&second.id)));
     click(cx, "toolbar-repo-selector");

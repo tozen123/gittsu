@@ -48,7 +48,7 @@ gittsu follows strict Rust systems engineering practices focused on correctness,
 3. **Protect unrelated work.** Reserve temporary files exclusively in the publication directory. Clean up only owned paths. Never recursively remove a user-selected destination, break another process's index lock, force a push, or retry an ambiguous write automatically.
 4. **Preserve truthful outcomes.** Distinguish a successful command followed by an unavailable ID from a failed commit. Treat cancellation as a request. After a partial write, refresh and give concrete recovery guidance. Count unresolved conflicts separately. Distinguish missing, unknown and capped tracking state.
 5. **Route feedback deliberately.** Capture the draft revision at submission. A successful completion may clear only that revision for that repository. A late result cannot dismiss a newer dialog, overwrite another repository's notice or initiate a switch.
-6. **Respect platform identity.** Use reversible Git path conversion, literal pathspecs and NUL-delimited streams where available. A backslash is a filename character on Unix. Refuse unsupported input before writing. Do not use display-normalized text to select a path.
+6. **Respect platform identity.** Use reversible Git path conversion, literal pathspecs and NUL-delimited streams where available. Refuse unsupported input before writing. Do not use display-normalized text to select a path.
 7. **Contain modal input.** Handle Escape, Tab and reverse Tab inside the active dialog. Restore the originating focus on dismissal. Expose labels, toggle state, disabled state and keyboard behavior on reusable controls. Treat grapheme navigation and UTF-16 composition offsets as separate concerns.
 
 ## Resource and diagnostic discipline

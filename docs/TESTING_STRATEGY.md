@@ -66,7 +66,7 @@ Exercise GPUI controls through their actual click or keyboard paths. Inspect bou
 | Sync activity | Exercise Fetch, Pull and Push from unknown to measured progress. Check that the track and Cancel stay within the original toolbar bounds, including reduced motion. Click Cancel, verify the token and cleared percentage, then verify the idle action returns. |
 | Motion and contrast | Advance the GPUI test clock through a progress update and enable reduced motion mid-transition. Verify immediate completion. Measure text on normal, elevated, hover, selected and diff surfaces in both themes. Check root-only font inheritance and prohibit literal text sizes. |
 | Menu edges | At 900 x 460 with the widest sidebar, verify branch menu bounds and select a remote branch. Check that the menu closes and the selected branch reaches the backend. |
-| Open Repository | Click the welcome button with an injected nested folder and a real temporary Git checkout. Verify the discovered root, snapshot and live edits. Exercise the repository menu with 20 entries at 960 × 480, the app menu, Ctrl/Cmd+O and cancellation. Interleave a refresh before picker completion. A later explicit selection must win even after navigating back to the origin. |
+| Open Repository | Click the welcome button with an injected nested folder and a real temporary Git checkout. Verify the discovered root, snapshot and live edits. Exercise the repository menu with 20 entries at 960 × 480, the app menu, Ctrl+O and cancellation. Interleave a refresh before picker completion. A later explicit selection must win even after navigating back to the origin. |
 | Compact workspace | Check the commit label bounds at minimum sidebar width with a long branch. Click Fetch when synchronized and Push when ahead. Check badge visibility, success in the bottom bar, expandable errors, dismissal and a fork already containing HEAD. Verify the status bar has no diff switch. Click Split in both file and commit headers. |
 | Diffs | Check visible rows in both modes, pairing and padding, an insertion of 200,000 lines, no eager split index, mode reuse and invalidation during a repository switch. |
 | Activity | Verify failed refresh overrides earlier success, retry restores activity, clone records the destination, and repository switching restores the correct session. |
@@ -115,7 +115,7 @@ cargo build --workspace --locked
 cargo build --release -p gittsu-app --locked
 ```
 
-CI also builds public docs with `RUSTDOCFLAGS=-D warnings`. Independent jobs check Windows on Rust 1.95, exercise Git 2.30 in a Debian container and check the portable crates on Linux. A job definition alone is not a passing result. The size-optimized profile is opt-in only.
+CI also builds public docs with `RUSTDOCFLAGS=-D warnings`. A second Windows job checks the workspace on Rust 1.95. gittsu targets Windows only for now, so CI has no Linux or macOS jobs. A job definition alone is not a passing result. The size-optimized profile is opt-in only.
 
 ### 6. Desktop and performance checks
 

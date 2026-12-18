@@ -92,11 +92,6 @@ fn hash_file(hash: &mut Sha256, path: &Path) -> Result<(), GitError> {
         }
         Err(_) => return Err(stale()),
     };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        hash.update(meta.permissions().mode().to_le_bytes());
-    }
     if meta.is_symlink() {
         hash.update([1]);
         field(

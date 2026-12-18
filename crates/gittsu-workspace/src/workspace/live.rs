@@ -57,16 +57,13 @@ impl LiveRefresh {
         self.reading_paths.as_ref().is_some_and(|paths| {
             !paths.is_empty()
                 && paths.iter().all(|path| {
-                    // Windows and macOS can report alternate case for the same path.
-                    // Treat non-ASCII aliases conservatively on these platforms.
-                    if cfg!(any(windows, target_os = "macos")) {
-                        return selected.components().zip(path.components()).any(|(a, b)| {
-                            let a = a.as_os_str().as_encoded_bytes();
-                            let b = b.as_os_str().as_encoded_bytes();
-                            a.is_ascii() && b.is_ascii() && !a.eq_ignore_ascii_case(b)
-                        });
-                    }
-                    !selected.starts_with(path) && !path.starts_with(selected)
+                    // Windows can report alternate case for the same path.
+                    // Treat non-ASCII aliases conservatively.
+                    selected.components().zip(path.components()).any(|(a, b)| {
+                        let a = a.as_os_str().as_encoded_bytes();
+                        let b = b.as_os_str().as_encoded_bytes();
+                        a.is_ascii() && b.is_ascii() && !a.eq_ignore_ascii_case(b)
+                    })
                 })
         })
     }

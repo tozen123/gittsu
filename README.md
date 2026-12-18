@@ -24,6 +24,10 @@ GPU-rendered with GPUI, written in Rust, one small executable.</p>
 
 Fast, Lightweight, alternative for GitHub Desktop
 
+## Future Release
+
+Linux and macOS releases are coming soon, once the core functionality is working and tested on Windows.
+
 ## Known Limitations
 
 - History shows up to 200 recent commits; inline commit previews cover up to 50 files (capped at 8 MiB / 200,000 lines aggregate, 1 MiB per single file side).

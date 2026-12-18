@@ -1,5 +1,8 @@
 //! Composition root and application lifecycle for the gittsu desktop Git client.
 
+#[cfg(not(windows))]
+compile_error!("gittsu currently targets Windows only.");
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -155,7 +158,6 @@ fn resolve_paths(config: &StartupConfig) -> anyhow::Result<AppPaths> {
     AppPaths::resolve().context("resolve OS standard directories")
 }
 
-#[cfg(windows)]
 fn observe_motion_preference(window: &mut gpui::Window, cx: &gpui::Context<WorkspaceView>) {
     cx.observe_window_activation(window, |_, window, cx| {
         if window.is_window_active() {
@@ -210,7 +212,6 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
-            #[cfg(windows)]
             cx.set_reduce_motion(gittsu_platform::reduced_motion());
             bind_application_actions(cx);
             let window_bounds = compute_initial_window_bounds(cx);
@@ -232,7 +233,6 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
 
             let opened = cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| {
-                    #[cfg(windows)]
                     observe_motion_preference(window, cx);
                     WorkspaceView::with_services(
                         backend_for_window,
@@ -294,7 +294,6 @@ fn load_initial_repositories(store: Option<&RecentRepositoriesStore>) -> Vec<Rep
                 for path in paths {
                     // The recent store strips the Windows verbatim drive prefix for display.
                     // Restore it lexically so a replaced symlink cannot change a saved root.
-                    #[cfg(windows)]
                     let path = if matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_)))
                     {
                         let mut native = std::ffi::OsString::from(r"\\?\");
@@ -419,9 +418,6 @@ fn bind_application_actions(cx: &mut App) {
     cx.bind_keys(default_keybindings());
     cx.bind_keys(gittsu_ui::text_input::keybindings());
 
-    #[cfg(target_os = "macos")]
-    cx.bind_keys([KeyBinding::new("cmd-q", QuitApp, None)]);
-    #[cfg(not(target_os = "macos"))]
     cx.bind_keys([KeyBinding::new("ctrl-q", QuitApp, None)]);
 
     cx.on_action(|_: &QuitApp, cx| {

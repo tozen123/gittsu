@@ -582,14 +582,12 @@ fn publish_clone(payload: &Path, destination: &Path, existed: bool) -> Result<()
     if destination.try_exists().map_err(|_| stale())? != existed || destination.is_symlink() {
         return Err(stale());
     }
-    // On Unix rename can replace an empty directory only. On Windows it requires
-    // an absent target. remove_dir fails atomically if any file has arrived.
-    #[cfg(windows)]
+    // Windows rename requires an absent target. remove_dir fails atomically if any
+    // file has arrived.
     if existed {
         std::fs::remove_dir(destination).map_err(|_| stale())?;
     }
     if std::fs::rename(payload, destination).is_err() {
-        #[cfg(windows)]
         if existed {
             let _ = std::fs::create_dir(destination);
         }
@@ -629,16 +627,12 @@ fn path_batches(paths: &[PathBuf]) -> Vec<&[PathBuf]> {
     batches
 }
 
-#[cfg(windows)]
 fn hide_console_window(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     /// `CREATE_NO_WINDOW`: GUI builds have no console, so Git must not open one.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     command.creation_flags(CREATE_NO_WINDOW);
 }
-
-#[cfg(not(windows))]
-const fn hide_console_window(_command: &mut Command) {}
 
 #[cfg(test)]
 mod tests {

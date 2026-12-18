@@ -167,17 +167,6 @@ fn encode_recent(path: &Path) -> io::Result<String> {
     {
         return Ok(text.to_owned());
     }
-    #[cfg(unix)]
-    {
-        use std::fmt::Write as _;
-        use std::os::unix::ffi::OsStrExt;
-        let mut out = ESCAPE.to_owned();
-        for byte in path.as_os_str().as_bytes() {
-            write!(out, "{byte:02x}").map_err(io::Error::other)?;
-        }
-        Ok(out)
-    }
-    #[cfg(not(unix))]
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
         "Path cannot be represented in recent repositories",
@@ -188,16 +177,6 @@ fn decode_recent(line: &str) -> io::Result<PathBuf> {
     let Some(encoded) = line.strip_prefix(ESCAPE) else {
         return Ok(normalize_display_path(Path::new(line)));
     };
-    #[cfg(unix)]
-    if encoded.is_ascii() && encoded.len().is_multiple_of(2) && !encoded.is_empty() {
-        use std::os::unix::ffi::OsStringExt;
-        let bytes = (0..encoded.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&encoded[i..i + 2], 16))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-        return Ok(std::ffi::OsString::from_vec(bytes).into());
-    }
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
         format!("Invalid encoded path ({} bytes)", encoded.len()),
@@ -383,7 +362,6 @@ pub fn pick_repository_folder(initial_dir: Option<&Path>) -> Option<PathBuf> {
 /// the resulting path remains equivalent.
 #[must_use]
 pub fn normalize_display_path(path: &Path) -> PathBuf {
-    #[cfg(windows)]
     {
         use std::ffi::OsStr;
         use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -401,15 +379,9 @@ pub fn normalize_display_path(path: &Path) -> PathBuf {
         }
         path.to_path_buf()
     }
-
-    #[cfg(not(windows))]
-    {
-        path.to_path_buf()
-    }
 }
 
 /// Read the Windows accessibility setting. Prefer static controls if the API fails.
-#[cfg(windows)]
 #[must_use]
 pub fn reduced_motion() -> bool {
     windows::UI::ViewManagement::UISettings::new()
@@ -450,20 +422,6 @@ mod tests {
         thread.join().map_err(|_| "writer failed")??;
         assert_eq!(store.get("theme")?.as_deref(), Some("dark"));
         assert_eq!(store.get("other")?.as_deref(), Some("value"));
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn recent_paths_keep_native_bytes() -> Result<(), Box<dyn std::error::Error>> {
-        use std::os::unix::ffi::OsStrExt;
-        let root = tempfile::tempdir()?;
-        let store = RecentRepositoriesStore::new(root.path().join("recent"));
-        let path = root
-            .path()
-            .join(std::ffi::OsStr::from_bytes(b"one\\two\n\xff "));
-        store.record(&path)?;
-        assert_eq!(store.load()?, vec![path]);
         Ok(())
     }
 

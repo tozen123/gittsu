@@ -754,14 +754,7 @@ pub fn format_display_path(path: &Path) -> String {
             .escape_ascii()
             .to_string();
     };
-    #[cfg(windows)]
-    {
-        text.replace('\\', "/")
-    }
-    #[cfg(not(windows))]
-    {
-        text.to_owned()
-    }
+    text.replace('\\', "/")
 }
 
 #[cfg(test)]

@@ -36,19 +36,11 @@ actions!(
     ]
 );
 
-/// Returns platform-appropriate keyboard shortcuts for the workspace actions.
+/// Returns the Windows keyboard shortcuts for the workspace actions.
 #[must_use]
 pub fn default_keybindings() -> Vec<KeyBinding> {
-    #[cfg(target_os = "macos")]
-    let (changes_key, history_key, refresh_key, theme_key, open_key) =
-        ("cmd-1", "cmd-2", "cmd-r", "cmd-shift-t", "cmd-o");
-    #[cfg(not(target_os = "macos"))]
     let (changes_key, history_key, refresh_key, theme_key, open_key) =
         ("ctrl-1", "ctrl-2", "ctrl-r", "ctrl-shift-t", "ctrl-o");
-    #[cfg(target_os = "macos")]
-    let (commit_key, branch_key, clone_key, diff_view_key) =
-        ("cmd-enter", "cmd-shift-n", "cmd-shift-o", "cmd-shift-d");
-    #[cfg(not(target_os = "macos"))]
     let (commit_key, branch_key, clone_key, diff_view_key) =
         ("ctrl-enter", "ctrl-shift-n", "ctrl-shift-o", "ctrl-shift-d");
 
