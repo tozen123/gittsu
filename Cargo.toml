@@ -12,7 +12,7 @@ members = [
 default-members = ["crates/gittsu-app"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.1.0"
 edition = "2024"
 # GPUI 0.3.0 uses std::mem::DropGuard and str::trim_prefix.
 rust-version = "1.100"

@@ -1838,7 +1838,7 @@ checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
 name = "gittsu-app"
-version = "0.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -1858,14 +1858,14 @@ dependencies = [
 
 [[package]]
 name = "gittsu-core"
-version = "0.5.0"
+version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "gittsu-git"
-version = "0.5.0"
+version = "0.1.0"
 dependencies = [
  "gittsu-core",
  "gix",
@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "gittsu-github"
-version = "0.5.0"
+version = "0.1.0"
 dependencies = [
  "gittsu-core",
  "serde_json",
@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "gittsu-platform"
-version = "0.5.0"
+version = "0.1.0"
 dependencies = [
  "dirs 7.0.0",
  "keyring-core",
@@ -1900,7 +1900,7 @@ dependencies = [
 
 [[package]]
 name = "gittsu-ui"
-version = "0.5.0"
+version = "0.1.0"
 dependencies = [
  "gpui",
  "unicode-segmentation",
@@ -1908,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "gittsu-workspace"
-version = "0.5.0"
+version = "0.1.0"
 dependencies = [
  "async-channel",
  "gittsu-core",
