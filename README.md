@@ -20,9 +20,25 @@ GPU-rendered with GPUI, written in Rust, one small executable.</p>
   </tr>
 </table>
 
+<p align="center">
+  <a href="https://github.com/tozen123/gittsu/releases/download/0.1.0/gittsu.exe"><strong>Download gittsu v0.1.0 for Windows (x64)</strong></a>
+</p>
+
 ## Why gittsu
 
 Fast, Lightweight, alternative for GitHub Desktop
+
+## Screenshots
+
+### gittsu Commit history UI
+
+![gittsu showing the commit graph, changed files and a unified diff for the selected commit](.github/assets/history.png)
+
+### Memory usage
+
+![Windows Task Manager showing 46.3 MB for gittsu and 245.3 MB for GitHub Desktop](.github/assets/task-manager.png)
+
+*With the same repository open in both apps, Windows Task Manager showed 46.3 MB for gittsu and 245.3 MB for GitHub Desktop. In this snapshot, gittsu used **81.1% less memory**. Memory usage varies with activity.*
 
 ## Future Release
 
