@@ -103,21 +103,54 @@ impl GitBackend for GixGitBackend {
     }
 
     fn load_snapshot(&self, summary: &RepositorySummary) -> Result<RepositorySnapshot, GitError> {
+        self.load_snapshot_with_progress(summary, &|_, _| {})
+    }
+
+    fn load_snapshot_with_progress(
+        &self,
+        summary: &RepositorySummary,
+        report: &dyn Fn(gittsu_core::LoadPhase, Option<&RepositorySnapshot>),
+    ) -> Result<RepositorySnapshot, GitError> {
+        use gittsu_core::LoadPhase;
         let started = std::time::Instant::now();
+        report(LoadPhase::Opening, None);
         let (repo, workdir) = Self::open_worktree_repo(&summary.path)?;
         let opened = started.elapsed();
+        report(LoadPhase::Index, None);
         let review = review::commit_review(&repo, &workdir)?;
         let reviewed = started.elapsed();
+        report(LoadPhase::Branch, None);
         let branch = read_branch_info(&repo)?;
         let branched = started.elapsed();
+        report(LoadPhase::Status, None);
         let changes = read_status_changes(&repo)?;
         let statused = started.elapsed();
+        report(LoadPhase::Verifying, None);
         let (current, root) = Self::open_worktree_repo(&workdir)?;
         if review::commit_review(&current, &root)? != review {
             return Err(review::stale());
         }
         let rechecked = started.elapsed();
-        let commit_history = history::cached_history(&repo, &workdir, &self.history);
+        let name = workdir.file_name().map_or_else(
+            || summary.name.clone(),
+            |s| s.to_string_lossy().into_owned(),
+        );
+
+        let updated_summary = RepositorySummary {
+            id: summary.id.clone(),
+            name,
+            path: workdir,
+        };
+
+        let mut snapshot = RepositorySnapshot {
+            commit_review: Some(review),
+            summary: updated_summary,
+            branch,
+            changes: Arc::from(changes),
+            history: gittsu_core::CommitHistory::Loading,
+        };
+        report(LoadPhase::History, Some(&snapshot));
+        snapshot.history = history::cached_history(&repo, &snapshot.summary.path, &self.history);
         let finished = started.elapsed();
         // Phase durations only: no paths, names or counts that identify the repository.
         tracing::debug!(
@@ -130,30 +163,13 @@ impl GitBackend for GixGitBackend {
             "snapshot phases"
         );
 
-        let name = workdir.file_name().map_or_else(
-            || summary.name.clone(),
-            |s| s.to_string_lossy().into_owned(),
-        );
-
-        let updated_summary = RepositorySummary {
-            id: summary.id.clone(),
-            name,
-            path: workdir,
-        };
-
         tracing::debug!(
-            changed_files = changes.len(),
-            commits = commit_history.commits().len(),
+            changed_files = snapshot.changes.len(),
+            commits = snapshot.history.commits().len(),
             "loaded read-only repository snapshot"
         );
 
-        Ok(RepositorySnapshot {
-            commit_review: Some(review),
-            summary: updated_summary,
-            branch,
-            changes: Arc::from(changes),
-            history: commit_history,
-        })
+        Ok(snapshot)
     }
 
     fn load_file_diff(

@@ -2,16 +2,25 @@ use super::*;
 use crate::diff_viewer::LineDecor;
 
 impl WorkspaceView {
+    const fn load_message(&self) -> &'static str {
+        use gittsu_core::LoadPhase;
+        match self.load_phase {
+            LoadPhase::Opening => "Opening the local checkout...",
+            LoadPhase::Watching => "Starting filesystem monitoring...",
+            LoadPhase::Index => "Reading staged files...",
+            LoadPhase::Branch => "Checking branch and tracking information...",
+            LoadPhase::Status => "Scanning the working tree for changes...",
+            LoadPhase::Verifying => "Verifying the branch and index...",
+            LoadPhase::History => "Loading recent commits and references...",
+        }
+    }
+
     pub(super) fn render_main_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
 
         if self.state.load_state().is_loading() && self.state.snapshot().is_none() {
-            return LoadingState::new(
-                "Inspecting repository",
-                "Running read-only Git inspection on a background worker…",
-                theme,
-            )
-            .into_any_element();
+            let message = self.load_message();
+            return LoadingState::new("Inspecting repository", message, theme).into_any_element();
         }
 
         if let Some(error) = self.state.load_state().error() {
@@ -89,6 +98,12 @@ impl WorkspaceView {
                 self.render_file_diff_pane(change, cx).into_any_element()
             }
             SidebarTab::History => match &snapshot.history {
+                CommitHistory::Loading => LoadingState::new(
+                    "Loading history",
+                    "Reading recent commits and references...",
+                    theme,
+                )
+                .into_any_element(),
                 CommitHistory::Unavailable { reason } => {
                     EmptyState::new("Repository history unavailable", reason.clone(), theme)
                         .into_any_element()

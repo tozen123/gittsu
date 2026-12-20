@@ -761,11 +761,23 @@ fn recent_repositories_resolve_github_owner_repo_slugs(cx: &mut TestAppContext) 
     let (services, _client, _store) = forge(None);
     let (view, _ops, cx) = workspace_with_operations(
         cx,
-        github_backend("https://github.com/superdev/githubdesktoppro.git"),
+        {
+            let mut backend = github_backend("https://github.com/superdev/githubdesktoppro.git");
+            let other = backend.repositories()[1].id.clone();
+            backend.set_remotes(
+                &other,
+                vec![RemoteInfo {
+                    name: "origin".into(),
+                    fetch_url: "https://github.com/example/other.git".into(),
+                }],
+            );
+            backend
+        },
         services,
     );
     cx.read(|cx| {
         let ws = view.read(cx);
+        assert_eq!(ws.github.repo_slugs.len(), 1);
         assert_eq!(ws.displayed_repository_name(), "superdev/githubdesktoppro");
         let active_id = ws.active_repo_id().expect("active id");
         assert_eq!(
@@ -775,4 +787,13 @@ fn recent_repositories_resolve_github_owner_repo_slugs(cx: &mut TestAppContext) 
     });
     click(cx, "toolbar-repo-selector");
     assert!(cx.debug_bounds("repo-menu-item-0").is_some());
+    cx.read(|cx| {
+        assert!(
+            view.read(cx)
+                .github
+                .repo_slugs
+                .values()
+                .any(|slug| slug.as_ref() == "example/other")
+        );
+    });
 }

@@ -9,7 +9,7 @@
 | `GitBackend` | `discover_repository`, `watch_repository`, `load_snapshot`, `load_file_diff`, `load_commit_detail`, `load_branches`, `load_remotes` | `GixGitBackend` |
 | `GitOperations` | `open_conflict`, `resolve_conflict`, `stage_paths`, `unstage_paths`, `apply_hunk`, `review_discard`, `discard_changes`, `commit`, `create_branch`, `switch_branch`, `fetch`, `pull`, `push`, `clone_repository` | `CliGitOperations` |
 
-The snapshot includes recent history. Each read opens a worker-local `gix::Repository`. Only immutable results and a mutex-protected single-entry history cache are shared. The cache key includes the worktree root, full HEAD object ID, symbolic HEAD name and sorted pairs of peeled object ID and full ref name for branches, remotes and tags. Each scan reuses one packed-refs buffer for peeling and retains symbolic aliases under their original names. A failed ref scan bypasses the cache and reports incomplete labels alongside usable history. Failures remain retryable.
+The final snapshot includes recent history. The progress callback can expose the same verified change list with `CommitHistory::Loading` before history traversal starts. No change list is emitted before index and HEAD revalidation. Each read opens a worker-local `gix::Repository`. Only immutable results and a mutex-protected single-entry history cache are shared. The cache key includes the worktree root, full HEAD object ID, symbolic HEAD name and sorted pairs of peeled object ID and full ref name for branches, remotes and tags. Each scan reuses one packed-refs buffer for peeling and retains symbolic aliases under their original names. A failed ref scan bypasses the cache and reports incomplete labels alongside usable history. Failures remain retryable.
 
 On a cache hit the backend reuses the shared history. On a miss it looks up labels by object ID only for commits in the sample. An external change to history behind an unchanged tip, such as deepening a shallow clone, may require reopening the app.
 
@@ -84,7 +84,7 @@ Refusal leaves the draft intact and requests refresh. A confirmed successful exi
 
 On Windows, Git detection and commands wait on the process handle so exit wakes the worker immediately. Commands check for cancellation at most 40 ms apart while waiting. Other platforms retain bounded polling.
 
-The startup probe expects Git 2.30 or newer and waits up to two seconds for detection before enabling read-only fallback. Configuration such as hooks, signing, filters, credential helpers and SSH agents still applies. `GIT_TERMINAL_PROMPT=0` disables Git's terminal prompts. A helper may need separate configuration.
+The workspace starts read-only. The background Git version probe waits up to two seconds for a response and enables writes for Git 2.30 or newer. Local repository inspection proceeds independently. Configuration such as hooks, signing, filters, credential helpers and SSH agents still applies. `GIT_TERMINAL_PROMPT=0` disables Git's terminal prompts. A helper may need separate configuration.
 
 The runner drains stdout and stderr concurrently, retains up to 64 KiB per stream and limits pending progress lines to 4 KiB. The post-exit wait for readers is bounded at two seconds. Cancellation requests stop the immediate Git process. Independent helpers and already completed writes can survive. Verify status, history and remote state before retrying.
 

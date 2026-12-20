@@ -152,3 +152,12 @@ Manually verify high DPI, resizing, scrolling, keyboard focus indicators, first 
 | GPUI Changes at 900 by 460 | Measure row and usable width, click the second file, jump to a conflict, check bulk and context actions, and verify separate editor and resolution calls. |
 | Picker lifecycle | Ignore cancellation and changed selection. Queue live notifications during selection and restore normal display after external resolution. |
 | Manual Windows release check | Open a disposable merge in a trusted IDE with a path containing spaces. Save, retry with markers, then remove markers and stage. Verify the reviewed result in Git. Check Change IDE and a repository switch with a picker open. |
+
+### Startup regression checks
+
+- Verify the workspace accepts the local snapshot without system Git and enables writes after successful detection without a new snapshot request.
+- With two known GitHub repositories, resolve only the active label at startup. Opening the repository selector resolves the second label.
+- Compare snapshots with and without phase reports in a real checkout. Verify index, branch, status, revalidation and history ordering. Exercise repository switching and stale completion.
+- Time a first launch after restart or resume separately from warm launches. Record the last visible inspection step if loading stalls. Hidden smoke checks snapshot acceptance and cannot establish visible frame latency.
+- In a constrained GPUI viewport, select the second verified change while history loads. Assert that writes remain blocked, unrelated roots are rejected, and final history selects its first commit without moving the file selection.
+- Check isolated saved-repository startup as well as explicit-path startup. Record verified status separately from complete snapshot acceptance. Require the complete snapshot for hidden smoke success.

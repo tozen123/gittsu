@@ -688,6 +688,8 @@ impl CommitSummary {
 /// is never mixed into real repository snapshots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitHistory {
+    /// Verified working-tree state is available while the first history read runs.
+    Loading,
     /// Commit summaries are available to display.
     Available(Arc<[CommitSummary]>),
     /// Usable summaries with an explicit traversal or reference limitation.
@@ -710,7 +712,7 @@ impl CommitHistory {
     pub fn commits(&self) -> &[CommitSummary] {
         match self {
             Self::Available(commits) | Self::Partial { commits, .. } => commits,
-            Self::Unavailable { .. } => &[],
+            Self::Loading | Self::Unavailable { .. } => &[],
         }
     }
 }

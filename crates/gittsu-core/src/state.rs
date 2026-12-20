@@ -356,7 +356,11 @@ impl RepositoryState {
         let previous_file = self.selected_file().map(Path::to_path_buf);
         self.counts = count_changes(snapshot.changes.iter());
         let auto_select_file = previous_file.is_none() && (was_initial_load || was_clean);
-        let auto_select_commit = self.selected_commit.is_none() && was_initial_load;
+        let history_arrived = self
+            .snapshot()
+            .is_some_and(|s| matches!(s.history, crate::CommitHistory::Loading));
+        let auto_select_commit =
+            self.selected_commit.is_none() && (was_initial_load || history_arrived);
         self.load_state = LoadState::Ready(snapshot);
         self.refilter_files();
         self.refilter_commits();

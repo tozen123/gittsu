@@ -170,6 +170,9 @@ impl WorkspaceView {
             .filter(|s| s.summary.id == target_id)
             .map(|s| (s.history.clone(), Arc::clone(&self.cached_commit_graph)));
         self.state.begin_load(same_repository);
+        self.load_phase = gittsu_core::LoadPhase::Opening;
+        let show_progress = self.state.snapshot().is_none();
+        let (progress, phases) = async_channel::bounded(1);
         if !same_repository {
             self.history_layout = history::HistoryLayout::Compact;
             self.clear_diff_cache();
@@ -196,21 +199,33 @@ impl WorkspaceView {
             };
             let discovered_at = started.elapsed();
             let stream = if subscribe {
+                if show_progress {
+                    let _ = progress.force_send((gittsu_core::LoadPhase::Watching, None));
+                }
                 live::Stream::open(backend.as_ref(), &discovered)
             } else {
                 None
             };
             let watched_at = started.elapsed();
             let mut loaded_at = watched_at;
-            let result = backend.load_snapshot(&discovered).map(|snapshot| {
-                loaded_at = started.elapsed();
-                let graph = previous
-                    .and_then(|(history, graph)| {
-                        std::ptr::eq(history.commits(), snapshot.history.commits()).then_some(graph)
-                    })
-                    .unwrap_or_else(|| Arc::new(build_commit_graph(snapshot.history.commits())));
-                (snapshot, graph)
-            });
+            let result = backend
+                .load_snapshot_with_progress(&discovered, &|phase, preview| {
+                    if show_progress {
+                        let _ = progress.force_send((phase, preview.cloned()));
+                    }
+                })
+                .map(|snapshot| {
+                    loaded_at = started.elapsed();
+                    let graph = previous
+                        .and_then(|(history, graph)| {
+                            std::ptr::eq(history.commits(), snapshot.history.commits())
+                                .then_some(graph)
+                        })
+                        .unwrap_or_else(|| {
+                            Arc::new(build_commit_graph(snapshot.history.commits()))
+                        });
+                    (snapshot, graph)
+                });
             let finished = started.elapsed();
             // Phase durations only, never paths or names.
             tracing::debug!(
@@ -222,41 +237,95 @@ impl WorkspaceView {
             );
             (discover.then_some(discovered), stream, result)
         });
-        let task = cx.spawn(async move |this, cx| {
+        self.active_load_task = Some(cx.spawn(async move |this, cx| {
+            while let Ok((phase, preview)) = phases.recv().await {
+                if phases.is_closed() {
+                    break;
+                }
+                let _ = this.update(cx, |view, cx| {
+                    if view.request_generation == generation
+                        && view.active_repo_id.as_ref() == Some(&target_id)
+                    {
+                        view.load_phase = phase;
+                        if let Some(snapshot) = preview {
+                            view.show_verified_changes(snapshot, cx);
+                        }
+                        cx.notify();
+                    }
+                });
+            }
             let (resolved, stream, result) = work.await;
 
             let _ = this.update(cx, |view, cx| {
-                if view.request_generation != generation
-                    || view.active_repo_id.as_ref() != Some(&target_id)
-                {
-                    return;
-                }
-                // Pin even when the first status read fails. A retry must never
-                // discover a parent if this checkout subsequently disappears.
-                let target_id = if let Some(root) = resolved {
-                    view.pending_discovery.remove(&target_id);
-                    view.repositories
-                        .retain(|r| r.id != target_id && r.id != root.id);
-                    let id = root.id.clone();
-                    view.repositories.insert(0, root);
-                    view.activate_repository(id.clone(), cx);
-                    id
-                } else {
-                    target_id
-                };
-                let accepting = std::time::Instant::now();
-                if let Some(stream) = stream {
-                    view.attach_stream(target_id.clone(), stream, cx);
-                }
-                view.apply_background_result(&target_id, generation, result, cx);
-                tracing::debug!(
-                    accept_us = accepting.elapsed().as_micros(),
-                    "snapshot accepted on the UI thread"
-                );
+                view.finish_load(target_id, generation, resolved, stream, result, cx);
             });
-        });
+        }));
+    }
 
-        self.active_load_task = Some(task);
+    pub(super) fn show_verified_changes(
+        &mut self,
+        snapshot: RepositorySnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.snapshot().is_some()
+            || !matches!(snapshot.history, CommitHistory::Loading)
+            || !self
+                .active_repository()
+                .is_some_and(|r| r.id == snapshot.summary.id && r.path == snapshot.summary.path)
+        {
+            return;
+        }
+        self.state.apply_snapshot(snapshot);
+        // Keep mutations and watcher refreshes gated until this worker finishes.
+        self.state.begin_load(true);
+        self.sync_selected_diff(cx);
+    }
+
+    fn finish_load(
+        &mut self,
+        target_id: RepositoryId,
+        generation: u64,
+        resolved: Option<RepositorySummary>,
+        stream: Option<live::Stream>,
+        result: Result<(RepositorySnapshot, Arc<CommitGraph>), GitError>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.request_generation != generation || self.active_repo_id.as_ref() != Some(&target_id)
+        {
+            return;
+        }
+        // Pin even when the first status read fails. A retry must never
+        // discover a parent if this checkout subsequently disappears.
+        let target_id = if let Some(root) = resolved {
+            self.pending_discovery.remove(&target_id);
+            self.repositories
+                .retain(|r| r.id != target_id && r.id != root.id);
+            let id = root.id.clone();
+            self.repositories.insert(0, root);
+            self.activate_repository(id.clone(), cx);
+            id
+        } else {
+            target_id
+        };
+        let accepting = std::time::Instant::now();
+        if let Some(stream) = stream {
+            self.attach_stream(target_id.clone(), stream, cx);
+        }
+        self.apply_background_result(&target_id, generation, result, cx);
+        tracing::debug!(
+            accept_us = accepting.elapsed().as_micros(),
+            "snapshot accepted on the UI thread"
+        );
+    }
+
+    fn update_repository_name(&mut self, summary: &RepositorySummary) {
+        if let Some(entry) = self
+            .repositories
+            .iter_mut()
+            .find(|repo| repo.id == summary.id)
+        {
+            entry.name.clone_from(&summary.name);
+        }
     }
 
     /// Applies an asynchronous background load result only if both repository identity
@@ -294,17 +363,17 @@ impl WorkspaceView {
         });
         match result {
             Ok((snapshot, graph)) => {
-                if let Some(entry) = self
-                    .repositories
-                    .iter_mut()
-                    .find(|repo| repo.id == snapshot.summary.id)
-                {
-                    entry.name.clone_from(&snapshot.summary.name);
-                }
-                if !matches!(
-                    self.state.load_state(),
-                    gittsu_core::LoadState::Refreshing(_)
-                ) && let Some(record) = self.services.record_recent_repo.clone()
+                self.update_repository_name(&snapshot.summary);
+                let finishing_preview = self.state.snapshot().is_some_and(|s| {
+                    matches!(s.history, CommitHistory::Loading)
+                        && Arc::ptr_eq(&s.changes, &snapshot.changes)
+                });
+                if (finishing_preview
+                    || !matches!(
+                        self.state.load_state(),
+                        gittsu_core::LoadState::Refreshing(_)
+                    ))
+                    && let Some(record) = self.services.record_recent_repo.clone()
                 {
                     let path = snapshot.summary.path.clone();
                     self.persist(move || record(&path), cx);
@@ -347,10 +416,12 @@ impl WorkspaceView {
                     && self.loaded_commit_detail.as_ref().is_some_and(|detail| {
                         self.state.selected_commit() == Some(detail.commit_id.as_str())
                     });
-                if !reuse_detail && !reuse_file {
-                    self.clear_diff_cache();
+                if !finishing_preview || self.state.active_tab() == SidebarTab::History {
+                    if !reuse_detail && !reuse_file {
+                        self.clear_diff_cache();
+                    }
+                    self.sync_selected_diff(cx);
                 }
-                self.sync_selected_diff(cx);
                 self.refresh_github_link(manual, cx);
             }
             Err(error) => {

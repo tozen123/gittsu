@@ -376,6 +376,18 @@ impl WorkspaceView {
         self.services.git_operations.is_some()
     }
 
+    /// Enable writes after the startup probe succeeds without reloading the checkout.
+    pub fn enable_git_operations(
+        &mut self,
+        operations: Arc<dyn GitOperations>,
+        version: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.services.git_operations = Some(operations);
+        self.services.git_version = Some(version);
+        cx.notify();
+    }
+
     /// Returns `true` while a repository operation runs.
     #[must_use]
     pub const fn is_operation_running(&self) -> bool {

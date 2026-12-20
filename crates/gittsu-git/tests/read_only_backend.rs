@@ -927,3 +927,36 @@ fn commit_previews_keep_duplicate_filenames_and_totals_separate() -> Result<(), 
     assert_unified_counts(detail.file_preview(1), 2, 0);
     Ok(())
 }
+
+#[test]
+fn reports_snapshot_steps_without_changing_the_result() -> Result<(), GitError> {
+    use gittsu_core::LoadPhase;
+    let repo = TempRepo::init();
+    repo.write_file("example.txt", "first");
+    repo.commit_all("initial");
+    let backend = GixGitBackend::new();
+    let summary = backend.discover_repository(repo.path())?;
+    let steps = std::cell::RefCell::new(Vec::new());
+    let result = backend.load_snapshot_with_progress(&summary, &|step, preview| {
+        steps.borrow_mut().push(step);
+        if step == LoadPhase::History {
+            let preview = preview.expect("verified status before history");
+            assert!(matches!(preview.history, CommitHistory::Loading));
+            assert!(preview.is_clean());
+            assert!(preview.commit_review.is_some());
+        }
+    })?;
+    assert_eq!(
+        steps.into_inner(),
+        [
+            LoadPhase::Opening,
+            LoadPhase::Index,
+            LoadPhase::Branch,
+            LoadPhase::Status,
+            LoadPhase::Verifying,
+            LoadPhase::History
+        ]
+    );
+    assert_eq!(result, backend.load_snapshot(&summary)?);
+    Ok(())
+}

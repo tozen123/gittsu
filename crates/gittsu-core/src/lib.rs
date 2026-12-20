@@ -18,7 +18,7 @@ pub mod syntax;
 #[cfg(any(feature = "test-support", test))]
 pub mod mock;
 
-pub use backend::{ChangeHint, ChangeSignal, GitBackend, RepositoryWatch};
+pub use backend::{ChangeHint, ChangeSignal, GitBackend, LoadPhase, RepositoryWatch};
 pub use error::GitError;
 pub use filter::TextQuery;
 pub use forge::{

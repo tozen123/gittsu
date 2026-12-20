@@ -572,3 +572,23 @@ fn missing_review_blocks_both_commit_routes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(ops.calls(), vec![]);
 }
+
+#[gpui::test]
+fn startup_reads_before_git_detection_and_enables_writes_without_reloading(
+    cx: &mut TestAppContext,
+) {
+    let backend = Arc::new(MockGitBackend::standard());
+    let repos = backend.repositories().to_vec();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend, repos, window, cx));
+    cx.run_until_parked();
+    view.update(cx, |ws, cx| {
+        assert!(ws.state.snapshot().is_some());
+        assert!(!ws.git_operations_available());
+        let generation = ws.request_generation;
+        ws.enable_git_operations(Arc::new(MockGitOperations::new()), "2.49".into(), cx);
+        assert!(ws.git_operations_available());
+        assert_eq!(ws.request_generation, generation);
+        assert_eq!(ws.services.git_version.as_deref(), Some("2.49"));
+    });
+}

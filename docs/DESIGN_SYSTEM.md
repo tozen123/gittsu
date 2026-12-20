@@ -212,7 +212,7 @@ Use tonal surfaces and 1 px hairlines. Avoid glows, gradient borders, translucen
 - `StatusBadge` for compact text labels. File rows use a plus for added or untracked, a minus for deleted, a dot for modified, an arrow for renamed and an alert icon for conflicts.
 - `FileRow` (filename prominent, parent directory subtle, 16 px status icons in staged then unstaged order, with a plus for added or untracked files, minus for deletions, dot for edits, right arrow for renames and alert for conflicts, tonal hover/selection)
 - `EmptyState` (structured title, description, optional secondary hint)
-- `LoadingState` (calm non-blocking progress notice)
+- `LoadingState` shows the active inspection step on first load, from opening the checkout and starting monitoring through index, branch, status, verification and history. Once verified, Changes can be browsed while History displays its loading state. Keep the previous data visible during refresh.
 - `ErrorState` (plain-language error summary, expandable technical details, recovery actions)
 - `FieldFrame` (warm-bordered read-only field frame)
 - `PullRequestBadge` (compact toolbar pill with the pull request icon, `#number`, a `Draft` marker and a check icon: `circle-check` in `diff_added_foreground` for passed, `circle-alert` in `diff_removed_foreground` for failed, `circle-dashed` in `text_secondary` for running, nothing without checks. The accessible label spells out the state, and both check colors keep 3:1 against the header surfaces)

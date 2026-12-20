@@ -127,9 +127,18 @@ fn observe_startup(
     });
     let ready = timings.clone();
     let mut scheduled = false;
+    let mut status_seen = false;
     window
         .observe(view, cx, move |view, window, cx| {
-            if !scheduled && view.read(cx).state().snapshot().is_some() {
+            let state = view.read(cx).state();
+            if !status_seen && state.snapshot().is_some() {
+                status_seen = true;
+                tracing::info!(
+                    elapsed_ms = start.elapsed().as_millis(),
+                    "first verified working tree accepted"
+                );
+            }
+            if !scheduled && state.snapshot().is_some() && !state.load_state().is_loading() {
                 scheduled = true;
                 ready.repository_loaded.set(true);
                 tracing::info!(
@@ -172,13 +181,6 @@ fn observe_motion_preference(window: &mut gpui::Window, cx: &gpui::Context<Works
 fn run_with_config(config: &StartupConfig) -> ExitCode {
     let startup_instant = Instant::now();
 
-    // `git --version` runs once while the rest of startup proceeds; it never runs on the
-    // UI thread after the window exists.
-    let (sender, detection) = std::sync::mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let _ = sender.send(detect_git_operations());
-    });
-
     let app_paths = resolve_paths(config)
         .map_err(|_| {
             tracing::warn!("continuing without resolved OS standard directories");
@@ -193,14 +195,7 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
 
     let repositories = load_initial_repositories(recent_store.as_deref());
     let backend: Arc<dyn GitBackend> = Arc::new(GixGitBackend::new());
-    let (git_operations, git_version) = detection
-        .recv_timeout(std::time::Duration::from_secs(2))
-        .unwrap_or_else(|_| {
-            tracing::warn!("Git detection did not finish in time. Continuing read-only");
-            (None, None)
-        });
-    let mut services =
-        build_workspace_services(recent_store, settings_store, git_operations, git_version);
+    let mut services = build_workspace_services(recent_store, settings_store);
     services.initial_folder.clone_from(&config.local_path);
     // Isolated smoke profiles never read or change the user's GitHub sign-in.
     let isolated =
@@ -215,6 +210,7 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
         "launching gittsu native window"
     );
 
+    let expects_repository = config.local_path.is_some() || !repositories.is_empty();
     let smoke_exit_ms = config.smoke_exit_ms;
 
     let timings = std::rc::Rc::new(StartupTimings::default());
@@ -244,13 +240,26 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
             let opened = cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| {
                     observe_motion_preference(window, cx);
-                    WorkspaceView::with_services(
+                    let workspace = WorkspaceView::with_services(
                         backend_for_window,
                         repos_for_window,
                         services_for_window,
                         window,
                         cx,
-                    )
+                    );
+                    // Local reads use gix and never need to wait for the system Git probe.
+                    let probe = cx
+                        .background_executor()
+                        .spawn(async { detect_git_operations() });
+                    cx.spawn(async move |this, cx| {
+                        if let (Some(ops), Some(version)) = probe.await {
+                            let _ = this.update(cx, |view, cx| {
+                                view.enable_git_operations(ops, version, cx);
+                            });
+                        }
+                    })
+                    .detach();
+                    workspace
                 });
                 observe_startup(window, cx, &view, startup_instant, &observed);
                 view
@@ -278,15 +287,19 @@ fn run_with_config(config: &StartupConfig) -> ExitCode {
                 .detach();
             }
         });
-    startup_result(config, &timings)
+    startup_result(config, &timings, expects_repository)
 }
 
-fn startup_result(config: &StartupConfig, timings: &StartupTimings) -> ExitCode {
+fn startup_result(
+    config: &StartupConfig,
+    timings: &StartupTimings,
+    expects_repository: bool,
+) -> ExitCode {
     if config.smoke_exit_ms.is_some()
         && !timings.complete(
             std::env::var_os("GITTSU_SMOKE_HIDDEN").is_some()
                 && std::env::var_os("GITTSU_SMOKE_HOME").is_some(),
-            config.local_path.is_some(),
+            expects_repository,
         )
     {
         tracing::error!("Smoke timer expired before required startup evidence");
@@ -378,8 +391,6 @@ fn load_theme_preference(store: Option<&SettingsStore>) -> ThemePreference {
 fn build_workspace_services(
     store: Option<Arc<RecentRepositoriesStore>>,
     settings: Option<Arc<SettingsStore>>,
-    git_operations: Option<Arc<dyn GitOperations>>,
-    git_version: Option<String>,
 ) -> WorkspaceServices {
     let pick_folder = Arc::new(|initial_dir: Option<&Path>| pick_repository_folder(initial_dir));
     let record_recent_repo = store.map(|recent_store| {
@@ -433,8 +444,8 @@ fn build_workspace_services(
         pick_editor: Some(Arc::new(gittsu_platform::pick_conflict_editor)),
         shell_target: Some(Arc::new(gittsu_platform::shell_target)),
         record_recent_repo,
-        git_operations,
-        git_version,
+        git_operations: None,
+        git_version: None,
         default_clone_dir,
         theme_preference,
         save_theme_preference,

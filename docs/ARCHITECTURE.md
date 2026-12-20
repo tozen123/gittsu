@@ -55,6 +55,10 @@ On Windows, `gittsu-platform` reads the system animation preference using `UISet
 
 ## Read lifecycle
 
+Queue the active checkout before restoring GitHub sign-in. Resolve other recent repositories' display labels only when the repository menu opens. System Git detection runs independently after the workspace is created. A supported executable enables writes on the existing view without starting a second read. A missing executable leaves local inspection usable.
+
+During initial loading, a bounded channel retains the latest phase. Apply progress and completion only to the matching repository and generation. Refreshes keep their existing snapshot visible. When the active identity and pinned root match, the worker can publish a verified branch and working tree before reading history. Share the immutable file list and gate mutations until history completes. Discovery with a different root waits for the normal identity handoff. A late completion cannot replace the selection or diff from a different request.
+
 A folder picker captures the navigation generation and originating repository. Starting another picker, choosing a recent repository or opening a path supersedes it. Refreshes advance the snapshot generation independently. Returning focus from the native dialog can trigger a refresh before the picker callback arrives. Accept the folder if navigation is still current and no modal is open.
 
 1. On activation, save the previous repository's draft and notice, invalidate open overlays and branch results, then restore the new session. Invalidate a pending discard on every refresh.

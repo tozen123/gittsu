@@ -47,6 +47,12 @@ impl WorkspaceView {
         };
 
         match &snapshot.history {
+            CommitHistory::Loading => LoadingState::new(
+                "Loading history",
+                "Reading recent commits and references...",
+                theme,
+            )
+            .into_any_element(),
             CommitHistory::Unavailable { reason } => {
                 EmptyState::new("Commit history unavailable", reason.clone(), theme)
                     .into_any_element()

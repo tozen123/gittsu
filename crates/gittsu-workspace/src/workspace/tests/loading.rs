@@ -274,3 +274,43 @@ fn saved_checkout_never_discovers_an_ancestor(cx: &mut TestAppContext) {
     });
     assert_eq!(backend.discoveries.load(Ordering::SeqCst), 0);
 }
+
+#[gpui::test]
+fn verified_status_is_browsable_before_history_and_preserves_selection(cx: &mut TestAppContext) {
+    let backend = MockGitBackend::standard();
+    let full = backend.load_snapshot(&backend.repositories()[0]).unwrap();
+    let mut other = full.clone();
+    other.summary = backend.repositories()[1].clone();
+    other.history = CommitHistory::Loading;
+    let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    cx.simulate_resize(gpui::size(px(900.), px(460.)));
+    view.update(cx, |ws, cx| {
+        ws.state.begin_load(false);
+        ws.show_verified_changes(other, cx);
+        assert!(ws.state.snapshot().is_none());
+        let mut preview = full.clone();
+        preview.history = CommitHistory::Loading;
+        ws.show_verified_changes(preview, cx);
+        assert!(ws.state.load_state().is_loading());
+        assert!(!ws.toggle_all_staged(cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let row = cx.debug_bounds("file-row-1").unwrap();
+    let check = cx.debug_bounds("file-check-1").unwrap();
+    assert!(row.size.height >= px(20.) && row.size.width - check.size.width > px(100.));
+    click(cx, "file-row-1");
+    view.update(cx, |ws, cx| {
+        assert_eq!(ws.state.selected_file(), Some(Path::new("src/main.rs")));
+        ws.apply_background_result(
+            &full.summary.id,
+            ws.request_generation,
+            Ok((full.clone(), Arc::default())),
+            cx,
+        );
+        assert_eq!(ws.state.selected_file(), Some(Path::new("src/main.rs")));
+        assert!(ws.state.selected_commit().is_some());
+        assert!(!ws.state.load_state().is_loading());
+    });
+    assert_eq!(ops.calls(), vec![]);
+}

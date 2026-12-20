@@ -154,6 +154,7 @@ pub struct WorkspaceView {
     conflict_editor: git_actions::conflicts::EditorState,
     navigation_generation: u64,
     request_generation: u64,
+    load_phase: gittsu_core::LoadPhase,
     active_load_task: Option<Task<()>>,
     live: live::LiveRefresh,
     diff_generation: u64,
@@ -270,6 +271,7 @@ impl WorkspaceView {
             conflict_editor: git_actions::conflicts::EditorState::default(),
             navigation_generation: 0,
             request_generation: 0,
+            load_phase: gittsu_core::LoadPhase::Opening,
             active_load_task: None,
             live: live::LiveRefresh::default(),
             diff_generation: 0,
@@ -319,13 +321,13 @@ impl WorkspaceView {
             _subscriptions: subscriptions,
         };
 
-        view.restore_github(cx);
-        view.resolve_recent_repo_slugs(cx);
         if let Some(path) = view.services.initial_folder.take() {
             view.open_repository_path(path, cx);
         } else if view.active_repo_id.is_some() {
             view.load_active_repository(false, cx);
         }
+        // Queue local status first. Other checkout labels are needed only in the picker.
+        view.restore_github(cx);
 
         view
     }

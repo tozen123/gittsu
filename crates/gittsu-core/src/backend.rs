@@ -3,6 +3,26 @@
 use std::path::Path;
 use std::sync::Arc;
 
+/// Current step of a read-only repository load.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoadPhase {
+    /// Awaiting the worker or discovering a checkout.
+    #[default]
+    Opening,
+    /// Subscribing to local filesystem notifications.
+    Watching,
+    /// Reading the staged entries.
+    Index,
+    /// Resolving HEAD and tracking information.
+    Branch,
+    /// Comparing the index and working copy.
+    Status,
+    /// Revalidating the reviewed index and branch.
+    Verifying,
+    /// Reading recent commits and references.
+    History,
+}
+
 /// A coalesced invalidation hint stamped when the last event arrived, before debouncing.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ChangeHint {
@@ -64,6 +84,19 @@ pub trait GitBackend: Send + Sync {
     /// Returns a typed [`GitError`] if the repository can no longer be opened or inspected.
     /// Implementations must never report a failed inspection as a clean repository.
     fn load_snapshot(&self, summary: &RepositorySummary) -> Result<RepositorySnapshot, GitError>;
+
+    /// Report progress and optionally expose verified status while history loads.
+    /// The early snapshot must share the final changes and carry loading history.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::load_snapshot`].
+    fn load_snapshot_with_progress(
+        &self,
+        summary: &RepositorySummary,
+        _report: &dyn Fn(LoadPhase, Option<&RepositorySnapshot>),
+    ) -> Result<RepositorySnapshot, GitError> {
+        self.load_snapshot(summary)
+    }
 
     /// Computes a read-only [`FileDiff`] for one side of a single changed file in `summary`:
     /// [`DiffSide::Unstaged`] compares the index with the working tree (after Git's clean
