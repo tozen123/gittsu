@@ -200,7 +200,21 @@ fn branch_menu_switches_branches_and_creates_new_ones(cx: &mut TestAppContext) {
     // The current branch is inert.
     click(cx, "branch-item-0");
     assert_eq!(ops.calls(), Vec::new());
+    click(cx, "branch-item-1");
+    assert!(cx.debug_bounds("switch-dialog").is_some());
+    cx.update(|window, cx| assert!(view.read(cx).cancel_focus.is_focused(window)));
+    click(cx, "switch-stay");
+    assert_eq!(ops.calls(), vec![]);
+    click(cx, "toolbar-branch-selector");
     click(cx, "branch-item-2");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("switch-dialog").is_none());
+    assert_eq!(ops.calls(), vec![]);
+    click(cx, "toolbar-branch-selector");
+    click(cx, "branch-item-2");
+    assert_eq!(ops.calls(), vec![]);
+    click(cx, "switch-bring");
     assert_eq!(
         ops.calls(),
         vec![MockOperationCall::SwitchBranch("origin/release".to_owned())]
@@ -226,6 +240,7 @@ fn branch_menu_switches_branches_and_creates_new_ones(cx: &mut TestAppContext) {
             .update(cx, |input, cx| input.set_text("feature/x", cx));
     });
     click(cx, "new-branch-create");
+    click(cx, "switch-bring");
     assert_eq!(
         ops.calls().last(),
         Some(&MockOperationCall::CreateBranch("feature/x".to_owned()))
@@ -591,4 +606,42 @@ fn startup_reads_before_git_detection_and_enables_writes_without_reloading(
         assert_eq!(ws.request_generation, generation);
         assert_eq!(ws.services.git_version.as_deref(), Some("2.49"));
     });
+}
+
+#[gpui::test]
+fn unstaged_only_switches_directly_and_refresh_invalidates_staged_prompt(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snap = backend
+        .load_snapshot(&backend.repositories()[1])
+        .expect("second repo");
+    let other = snap.summary.id.clone();
+    snap.changes = Arc::from([make_change("only.txt", FileDiff::Pending)]);
+    backend.insert_snapshot(snap);
+    let (view, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    let branch = BranchSummary {
+        name: "topic".into(),
+        kind: BranchKind::Local,
+        is_current: false,
+        upstream: None,
+    };
+    view.update(cx, |ws, cx| {
+        assert!(ws.switch_branch(branch.clone(), cx));
+        assert!(matches!(ws.dialog, Some(DialogState::ConfirmSwitch { .. })));
+        ws.refresh(cx);
+        assert!(!ws.confirm_branch_change(cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(ops.calls(), vec![]);
+    view.update(cx, |ws, cx| ws.select_repository(other, cx));
+    cx.run_until_parked();
+    view.update(cx, |ws, cx| {
+        assert_eq!(ws.staged_file_count(), 0);
+        assert!(ws.switch_branch(branch, cx));
+        assert!(ws.dialog.is_none());
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        ops.calls(),
+        vec![MockOperationCall::SwitchBranch("topic".into())]
+    );
 }

@@ -52,6 +52,12 @@ A live update uses the existing refresh state. Keep the previous list visible wh
 - Checkboxes expose checked, mixed and unchecked states. Disabled checkboxes skip keyboard activation. Use Space on a focused checkbox to toggle it.
 - Keep branch choices virtualized. Show the remote prefix for tracking branches. For a push, show the resolved remote and destination branch. Label unknown and capped tracking without presenting zero as an exact count.
 
+### Branch switch confirmation
+
+When at least one file is staged, including partial staging and files hidden by a filter, show **Bring staged changes?** before changing branches. Name the current and destination branches, show the staged count and explain that compatible unstaged edits come along. This applies to local, remote and newly created branches, including branches created from History.
+
+Focus **Stay on this branch** first. Stay, Escape and dismissal close the prompt without running Git or creating a branch. **Bring changes** submits the reviewed switch once. A refresh or repository change invalidates the prompt. Unstaged-only and clean checkouts use the existing direct switch.
+
 ### Conflicts in Changes
 
 Use one danger alert per conflicted file and keep the unresolved count separate from staged changes. The alert in the Changes header selects the next visible conflict and wraps around. The filter still scopes the list. Disable the bulk checkbox and replace bulk discard while conflicts are visible. Keep copy actions in the conflict context menu.

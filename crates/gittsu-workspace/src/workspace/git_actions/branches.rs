@@ -1,5 +1,6 @@
 use super::{
-    BranchListState, CommitTarget, DialogState, NoticeState, OperationKind, WorkspaceView,
+    BranchDestination, BranchListState, CommitTarget, DialogState, NoticeState, OperationKind,
+    WorkspaceView,
 };
 use crate::workspace::OpenMenu;
 use gittsu_core::{BranchSummary, validate_branch_name};
@@ -45,16 +46,120 @@ impl WorkspaceView {
 
     /// Switches to a specific local or remote branch.
     pub fn switch_branch(&mut self, branch: BranchSummary, cx: &mut Context<Self>) -> bool {
+        if branch.is_current || self.dialog.is_some() {
+            return false;
+        }
         self.open_menu = None;
-        let label = format!("Switching to {}", branch.name);
-        let success = NoticeState::success(format!("Switched to {}", branch.name));
-        self.start_repository_operation(
-            OperationKind::SwitchBranch,
-            label,
-            Some(success),
-            move |ops, repo, ctx| ops.switch_branch(repo, &branch, ctx),
-            cx,
-        )
+        self.request_branch_change(BranchDestination::Existing(branch), cx)
+    }
+
+    fn request_branch_change(
+        &mut self,
+        destination: BranchDestination,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.mutation_blocker().is_some() {
+            return false;
+        }
+        let Some(snapshot) = self.state.snapshot() else {
+            return false;
+        };
+        let Some(review) = snapshot.commit_review else {
+            self.notice = Some(NoticeState::from_error(
+                &gittsu_core::GitError::StaleContent {
+                    reason: "Refresh before switching branches.".into(),
+                },
+            ));
+            cx.notify();
+            return false;
+        };
+        if self.staged_file_count() == 0 {
+            self.dismiss_dialog(cx);
+            return self.run_branch_change(destination, review, cx);
+        }
+        if self.dialog.is_none() {
+            self.return_focus = Some(self.branch_selector_focus_handle.clone());
+        }
+        self.dialog_generation = self.dialog_generation.wrapping_add(1);
+        let generation = self.dialog_generation;
+        self.dialog = Some(DialogState::ConfirmSwitch {
+            destination,
+            repo: snapshot.summary.id.clone(),
+            generation: self.request_generation,
+            review,
+        });
+        let window = self.window;
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = weak.update(cx, |view, cx| {
+                if view.dialog_generation == generation
+                    && matches!(view.dialog, Some(DialogState::ConfirmSwitch { .. }))
+                {
+                    let _ = window.update(cx, |_, window, cx| window.focus(&view.cancel_focus, cx));
+                }
+            });
+        });
+        cx.notify();
+        true
+    }
+
+    pub(in crate::workspace) fn confirm_branch_change(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(DialogState::ConfirmSwitch {
+            destination,
+            repo,
+            generation,
+            review,
+        }) = &self.dialog
+        else {
+            return false;
+        };
+        if self.active_repo_id.as_ref() != Some(repo)
+            || self.request_generation != *generation
+            || self.state.snapshot().and_then(|s| s.commit_review) != Some(*review)
+            || self.mutation_blocker().is_some()
+        {
+            self.close_dialog(cx);
+            return false;
+        }
+        let destination = destination.clone();
+        let review = *review;
+        self.dismiss_dialog(cx);
+        self.run_branch_change(destination, review, cx)
+    }
+
+    fn run_branch_change(
+        &mut self,
+        destination: BranchDestination,
+        review: gittsu_core::CommitReview,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match destination {
+            BranchDestination::Existing(branch) => self.start_repository_operation(
+                OperationKind::SwitchBranch,
+                format!("Switching to {}", branch.name),
+                Some(NoticeState::success(format!("Switched to {}", branch.name))),
+                move |ops, repo, ctx| ops.switch_branch(repo, &branch, review, ctx),
+                cx,
+            ),
+            BranchDestination::New { name, start_point } => {
+                let success = match &start_point {
+                    Some(commit) => {
+                        NoticeState::success(format!("Created {name} from {}", commit.short_id))
+                    }
+                    None => NoticeState::success(format!("Created and switched to {name}")),
+                };
+                self.start_repository_operation(
+                    OperationKind::CreateBranch,
+                    format!("Creating {name}"),
+                    Some(success),
+                    move |ops, repo, ctx| match &start_point {
+                        Some(commit) => ops.create_branch_at(repo, &name, &commit.id, review, ctx),
+                        None => ops.create_branch(repo, &name, review, ctx),
+                    },
+                    cx,
+                )
+            }
+        }
     }
 
     /// Opens the new-branch dialog starting from `HEAD` and focuses its name field.
@@ -111,22 +216,6 @@ impl WorkspaceView {
             cx.notify();
             return false;
         }
-        self.dismiss_dialog(cx);
-        let success = match &start_point {
-            Some(commit) => {
-                NoticeState::success(format!("Created {name} from {}", commit.short_id))
-            }
-            None => NoticeState::success(format!("Created and switched to {name}")),
-        };
-        self.start_repository_operation(
-            OperationKind::CreateBranch,
-            format!("Creating {name}"),
-            Some(success),
-            move |ops, repo, ctx| match &start_point {
-                Some(commit) => ops.create_branch_at(repo, &name, &commit.id, ctx),
-                None => ops.create_branch(repo, &name, ctx),
-            },
-            cx,
-        )
+        self.request_branch_change(BranchDestination::New { name, start_point }, cx)
     }
 }

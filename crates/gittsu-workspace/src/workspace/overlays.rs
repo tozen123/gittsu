@@ -182,6 +182,9 @@ impl WorkspaceView {
     pub(super) fn render_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dialog = self.dialog.as_ref()?;
         Some(match dialog {
+            DialogState::ConfirmSwitch { destination, .. } => self
+                .render_switch_dialog(destination.name(), cx)
+                .into_any_element(),
             DialogState::ConfirmDiscard {
                 changes, review, ..
             } => self
@@ -216,6 +219,44 @@ impl WorkspaceView {
                 self.render_settings_dialog(*section, cx).into_any_element()
             }
         })
+    }
+
+    fn render_switch_dialog(&self, target: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let count = self.staged_file_count();
+        let files = if count == 1 {
+            "1 staged file".to_owned()
+        } else {
+            format!("{count} staged files")
+        };
+        let current = self
+            .state
+            .snapshot()
+            .map_or_else(String::new, |s| s.branch.display_name());
+        let message = format!(
+            "You have {files} on {current}. Switch to {target} and bring your changes? \
+             Compatible unstaged edits will come along too. Git will stop if switching would overwrite your work."
+        );
+        Dialog::new("switch-dialog", "Bring staged changes?", theme)
+            .description(message)
+            .on_dismiss(cx.listener(|this, _, _, cx| {
+                this.close_dialog(cx);
+            }))
+            .action(
+                Button::new("switch-stay", "Stay on this branch", theme)
+                    .focus_handle(self.cancel_focus.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_dialog(cx);
+                    })),
+            )
+            .action(
+                Button::new("switch-bring", "Bring changes", theme)
+                    .variant(ButtonVariant::Primary)
+                    .focus_handle(self.confirm_focus.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_branch_change(cx);
+                    })),
+            )
     }
 
     fn render_discard_dialog(

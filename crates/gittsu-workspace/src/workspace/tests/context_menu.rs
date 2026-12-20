@@ -125,6 +125,7 @@ fn history_context_menu_supports_amend_branch_tag_and_commit_actions(cx: &mut Te
     cx.simulate_input("feat/from-commit");
     cx.run_until_parked();
     click(cx, "new-branch-create");
+    click(cx, "switch-bring");
     assert_eq!(
         ops.calls().last(),
         Some(&MockOperationCall::CreateBranchAt(

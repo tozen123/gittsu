@@ -161,7 +161,7 @@ impl CliGitOperations {
             cwd: cwd.to_path_buf(),
             args: Vec::new(),
             stdin: None,
-            commit_review: None,
+            expected_review: None,
         }
     }
 
@@ -422,7 +422,7 @@ impl GitOperations for CliGitOperations {
     ) -> Result<CommitOutcome, GitError> {
         let text = message.to_message_text()?;
         let mut commit = self.command("commit", &repo.path);
-        commit.commit_review = Some(review);
+        commit.expected_review = Some(review);
         commit
             .args(["commit", "--quiet", "--cleanup=whitespace", "--file=-"])
             .stdin(text.into_bytes())
@@ -441,24 +441,26 @@ impl GitOperations for CliGitOperations {
         &self,
         repo: &RepositorySummary,
         name: &str,
+        review: gittsu_core::CommitReview,
         ctx: &OperationContext,
     ) -> Result<(), GitError> {
         validate_branch_name(name)?;
-        self.command("create branch", &repo.path)
-            .args(["switch", "--create", name])
-            .run(ctx)
-            .map(drop)
+        let mut cmd = self.command("create branch", &repo.path);
+        cmd.expected_review = Some(review);
+        cmd.args(["switch", "--create", name]).run(ctx).map(drop)
     }
 
     fn switch_branch(
         &self,
         repo: &RepositorySummary,
         branch: &gittsu_core::BranchSummary,
+        review: gittsu_core::CommitReview,
         ctx: &OperationContext,
     ) -> Result<(), GitError> {
         let name = branch.switch_name();
         validate_branch_name(name)?;
-        let cmd = self.command("switch branch", &repo.path);
+        let mut cmd = self.command("switch branch", &repo.path);
+        cmd.expected_review = Some(review);
         match branch.kind {
             gittsu_core::BranchKind::Local => cmd.args(["switch", "--no-guess", "--", name]),
             gittsu_core::BranchKind::Remote => {
@@ -627,12 +629,14 @@ impl GitOperations for CliGitOperations {
         repo: &RepositorySummary,
         name: &str,
         start_point: &str,
+        review: gittsu_core::CommitReview,
         ctx: &OperationContext,
     ) -> Result<(), GitError> {
         validate_branch_name(name)?;
         gittsu_core::validate_commit_id(start_point)?;
-        self.command("create branch", &repo.path)
-            .args(["switch", "--create", name, start_point])
+        let mut cmd = self.command("create branch", &repo.path);
+        cmd.expected_review = Some(review);
+        cmd.args(["switch", "--create", name, start_point])
             .run(ctx)
             .map(drop)
     }

@@ -48,6 +48,12 @@ Every mutating method receives an `OperationContext`. A discard review is a sepa
 | Push or publish | Resolve the push remote independently of fetch using Git configuration. Check the reviewed tip, branch, destination, URL fingerprint and policy again. Pass one full source and destination refspec and disable automatic tag following. Set upstream on publication |
 | Clone | Clone to a new private sibling directory. Publish the completed worktree by rename only after checking the destination again. Cleanup is confined to the private staging area |
 
+### Switching with staged changes
+
+Every branch switch, including creation from HEAD or a selected commit, carries the snapshot review. Immediately before starting Git, verify the canonical checkout, HEAD, branch and semantic index entries against that review. A mismatch returns stale content and the workspace refreshes. The check does not lock out external writers during Git execution.
+
+Bring changes runs the normal non-forced Git switch. Git carries compatible working-tree and index changes together and refuses conflicting edits. If a staged version already matches the destination, Git may show no staged difference there. Never stash, reset, restage, discard or commit to force a switch.
+
 ### Conflict resolution
 
 The snapshot worker reconciles status with all nonzero index stages. A missing working copy can still be unmerged. Multiple stages count as one conflict. A file containing marker-like text with only a stage-zero entry remains an ordinary file.

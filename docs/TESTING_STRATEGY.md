@@ -161,3 +161,13 @@ Manually verify high DPI, resizing, scrolling, keyboard focus indicators, first 
 - Time a first launch after restart or resume separately from warm launches. Record the last visible inspection step if loading stalls. Hidden smoke checks snapshot acceptance and cannot establish visible frame latency.
 - In a constrained GPUI viewport, select the second verified change while history loads. Assert that writes remain blocked, unrelated roots are rejected, and final history selects its first commit without moving the file selection.
 - Check isolated saved-repository startup as well as explicit-path startup. Record verified status separately from complete snapshot acceptance. Require the complete snapshot for hidden smoke success.
+
+### Staged branch switch regression matrix
+
+| Scenario | Expected behavior |
+| --- | --- |
+| Partially staged file and local or remote branch selection | Focus Stay. Stay and Escape issue no operation. Bring changes switches to the selected destination once. |
+| Create branch from HEAD or History | Validate the name first. Require confirmation before creating or switching and preserve the selected starting commit. |
+| Unstaged changes only | Switch directly using Git safety checks. |
+| Refresh while deciding, or external restage before the command starts | Invalidate the dialog or reject the stale review. Leave the branch and local edits intact. |
+| Real switch with staged and unstaged edits to the same file | Check the destination branch, index blob and working file independently. Verify an overlapping switch is refused. |

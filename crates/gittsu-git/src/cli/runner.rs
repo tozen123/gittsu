@@ -85,7 +85,7 @@ pub(super) struct GitCommand<'a> {
     pub(super) cwd: PathBuf,
     pub(super) args: Vec<OsString>,
     pub(super) stdin: Option<Vec<u8>>,
-    pub(super) commit_review: Option<gittsu_core::CommitReview>,
+    pub(super) expected_review: Option<gittsu_core::CommitReview>,
 }
 
 // Git for Windows does not accept verbatim paths in its repository environment.
@@ -154,7 +154,7 @@ impl GitCommand<'_> {
         if self.operation != "clone" {
             let (repo, root) = crate::GixGitBackend::open_worktree_repo(&self.cwd)?;
             let git = std::fs::canonicalize(repo.git_dir()).map_err(|_| crate::review::stale())?;
-            if let Some(review) = self.commit_review
+            if let Some(review) = self.expected_review
                 && crate::review::commit_review(&repo, &root)? != review
             {
                 return Err(crate::review::stale());
@@ -208,7 +208,8 @@ impl GitCommand<'_> {
         });
 
         let status = wait_or_cancel(&mut child, &ctx.cancel);
-        if self.commit_review.is_some()
+        if self.operation == "commit"
+            && self.expected_review.is_some()
             && !matches!(&status, Ok(Some(exit)) if exit.code().is_some())
         {
             return Err(GitError::CommitUncertain);

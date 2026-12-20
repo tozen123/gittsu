@@ -151,8 +151,32 @@ pub(super) enum CommitContextAction {
     CheckoutCommit,
 }
 
+#[derive(Clone)]
+pub(super) enum BranchDestination {
+    Existing(BranchSummary),
+    New {
+        name: String,
+        start_point: Option<CommitTarget>,
+    },
+}
+
+impl BranchDestination {
+    pub(super) fn name(&self) -> &str {
+        match self {
+            Self::Existing(branch) => &branch.name,
+            Self::New { name, .. } => name,
+        }
+    }
+}
+
 /// Modal dialog currently open.
 pub(super) enum DialogState {
+    ConfirmSwitch {
+        destination: BranchDestination,
+        repo: RepositoryId,
+        generation: u64,
+        review: gittsu_core::CommitReview,
+    },
     /// Confirm discarding the working-tree changes of `changes`.
     ConfirmDiscard {
         changes: Arc<[FileChange]>,

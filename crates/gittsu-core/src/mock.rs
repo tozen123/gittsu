@@ -542,6 +542,7 @@ impl GitOperations for MockGitOperations {
         &self,
         repo: &RepositorySummary,
         name: &str,
+        _: crate::CommitReview,
         ctx: &OperationContext,
     ) -> Result<(), GitError> {
         crate::validate_branch_name(name)?;
@@ -556,6 +557,7 @@ impl GitOperations for MockGitOperations {
         &self,
         repo: &RepositorySummary,
         branch: &BranchSummary,
+        _: crate::CommitReview,
         ctx: &OperationContext,
     ) -> Result<(), GitError> {
         self.record(
@@ -615,6 +617,7 @@ impl GitOperations for MockGitOperations {
         repo: &RepositorySummary,
         name: &str,
         start_point: &str,
+        _: crate::CommitReview,
         ctx: &OperationContext,
     ) -> Result<(), GitError> {
         crate::validate_branch_name(name)?;

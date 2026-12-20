@@ -498,12 +498,27 @@ fn creates_lists_and_switches_branches_safely() -> Result<(), GitError> {
     let repo_summary = summary(&repo);
 
     assert!(matches!(
-        ops.create_branch(&repo_summary, "bad name", &OperationContext::detached()),
+        ops.create_branch(
+            &repo_summary,
+            "bad name",
+            snapshot(&repo_summary.path).commit_review.expect("review"),
+            &OperationContext::detached()
+        ),
         Err(GitError::InvalidInput { .. })
     ));
-    ops.create_branch(&repo_summary, "feature/x", &OperationContext::detached())?;
+    ops.create_branch(
+        &repo_summary,
+        "feature/x",
+        snapshot(&repo_summary.path).commit_review.expect("review"),
+        &OperationContext::detached(),
+    )?;
     assert!(matches!(
-        ops.create_branch(&repo_summary, "main", &OperationContext::detached()),
+        ops.create_branch(
+            &repo_summary,
+            "main",
+            snapshot(&repo_summary.path).commit_review.expect("review"),
+            &OperationContext::detached()
+        ),
         Err(GitError::InvalidInput { .. })
     ));
 
@@ -517,7 +532,12 @@ fn creates_lists_and_switches_branches_safely() -> Result<(), GitError> {
     write(&repo, "a.txt", "feature\n");
     sandbox.git(&repo, &["commit", "-q", "-am", "feature change"]);
     write(&repo, "a.txt", "uncommitted\n");
-    let conflict = ops.switch_branch(&repo_summary, &branches[1], &OperationContext::detached());
+    let conflict = ops.switch_branch(
+        &repo_summary,
+        &branches[1],
+        snapshot(&repo_summary.path).commit_review.expect("review"),
+        &OperationContext::detached(),
+    );
     assert!(
         matches!(conflict, Err(GitError::LocalChangesConflict { .. })),
         "{conflict:?}"
@@ -529,7 +549,12 @@ fn creates_lists_and_switches_branches_safely() -> Result<(), GitError> {
     );
 
     sandbox.git(&repo, &["checkout", "--", "a.txt"]);
-    ops.switch_branch(&repo_summary, &branches[1], &OperationContext::detached())?;
+    ops.switch_branch(
+        &repo_summary,
+        &branches[1],
+        snapshot(&repo_summary.path).commit_review.expect("review"),
+        &OperationContext::detached(),
+    )?;
     assert_eq!(
         fs::read_to_string(repo.join("a.txt")).expect("read"),
         "main\n"
@@ -608,7 +633,12 @@ fn clones_pushes_fetches_pulls_and_publishes_with_a_local_remote() -> Result<(),
     );
 
     // Bob publishes a new branch; it gains an upstream.
-    ops.create_branch(&bob_summary, "topic", &OperationContext::detached())?;
+    ops.create_branch(
+        &bob_summary,
+        "topic",
+        snapshot(&bob_summary.path).commit_review.expect("review"),
+        &OperationContext::detached(),
+    )?;
     write(&bob, "topic.txt", "topic\n");
     ops.stage_paths(
         &bob_summary,
@@ -642,6 +672,7 @@ fn clones_pushes_fetches_pulls_and_publishes_with_a_local_remote() -> Result<(),
             .iter()
             .find(|b| b.name == "origin/topic")
             .expect("topic branch"),
+        snapshot(&alice_summary.path).commit_review.expect("review"),
         &OperationContext::detached(),
     )?;
     assert_eq!(snapshot(&alice).branch.upstream(), Some("origin/topic"));
@@ -902,7 +933,12 @@ fn push_uses_reviewed_fork_and_rejects_configuration_changes() -> Result<(), Git
         .into_iter()
         .find(|b| b.name == "fork/topic")
         .expect("topic");
-    ops.switch_branch(&snap.summary, &branch, &OperationContext::detached())?;
+    ops.switch_branch(
+        &snap.summary,
+        &branch,
+        snapshot(&snap.summary.path).commit_review.expect("review"),
+        &OperationContext::detached(),
+    )?;
     assert_eq!(snapshot(&repo).branch.upstream(), Some("fork/topic"));
     Ok(())
 }
@@ -1246,5 +1282,40 @@ fn resolves_only_the_selected_reviewed_merge_path() -> Result<(), GitError> {
     assert!(ops.resolve_conflict(repo, path, fresh, &ctx).is_err());
     sandbox.git(&dir, &["add", "-u"]);
     assert!(!snapshot(&dir).changes.iter().any(FileChange::is_conflicted));
+    Ok(())
+}
+
+#[test]
+fn branch_switch_preserves_partial_staging_and_rejects_stale_review() -> Result<(), GitError> {
+    let s = Sandbox::new();
+    let dir = s.repo("switch", &[("a.txt", "base\n")]);
+    s.git(&dir, &["branch", "feature"]);
+    let ops = s.ops();
+    let repo = summary(&dir);
+    let target = GixGitBackend::new()
+        .load_branches(&repo)?
+        .into_iter()
+        .find(|b| b.name == "feature")
+        .expect("target");
+    let ctx = OperationContext::detached();
+    write(&dir, "a.txt", "staged\n");
+    s.git(&dir, &["add", "a.txt"]);
+    let old = snapshot(&dir).commit_review.expect("review");
+    write(&dir, "a.txt", "restaged\n");
+    s.git(&dir, &["add", "a.txt"]);
+    write(&dir, "a.txt", "unstaged\n");
+    assert!(matches!(
+        ops.switch_branch(&repo, &target, old, &ctx),
+        Err(GitError::StaleContent { .. })
+    ));
+    assert_eq!(s.git(&dir, &["branch", "--show-current"]).trim(), "main");
+    let fresh = snapshot(&dir).commit_review.expect("fresh");
+    ops.switch_branch(&repo, &target, fresh, &ctx)?;
+    assert_eq!(s.git(&dir, &["branch", "--show-current"]).trim(), "feature");
+    assert_eq!(s.git(&dir, &["show", ":a.txt"]), "restaged\n");
+    assert_eq!(
+        fs::read_to_string(dir.join("a.txt")).expect("file"),
+        "unstaged\n"
+    );
     Ok(())
 }

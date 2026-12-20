@@ -435,6 +435,7 @@ pub trait GitOperations: Send + Sync {
         &self,
         repo: &RepositorySummary,
         name: &str,
+        review: crate::CommitReview,
         ctx: &OperationContext,
     ) -> Result<(), GitError>;
 
@@ -448,6 +449,7 @@ pub trait GitOperations: Send + Sync {
         &self,
         repo: &RepositorySummary,
         branch: &BranchSummary,
+        review: crate::CommitReview,
         ctx: &OperationContext,
     ) -> Result<(), GitError>;
 
@@ -517,6 +519,7 @@ pub trait GitOperations: Send + Sync {
         repo: &RepositorySummary,
         name: &str,
         start_point: &str,
+        review: crate::CommitReview,
         ctx: &OperationContext,
     ) -> Result<(), GitError>;
 
