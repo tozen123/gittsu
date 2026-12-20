@@ -87,6 +87,22 @@ impl WorkspaceView {
             .into_any_element()
     }
 
+    fn next_conflict(&mut self, cx: &mut Context<Self>) {
+        let count = self.state.visible_file_count();
+        let start = self.state.selected_file_row().map_or(0, |row| row + 1);
+        let target = (start..count).chain(0..start).find_map(|row| {
+            self.state
+                .visible_file(row)
+                .filter(|change| change.is_conflicted())
+                .map(|change| (row, change.path.clone()))
+        });
+        if let Some((row, path)) = target {
+            self.select_file(&path, cx);
+            self.files_scroll_handle
+                .scroll_to_item(row, gpui::ScrollStrategy::Center);
+        }
+    }
+
     /// "N changed files" row with the stage-all checkbox and discard-all button.
     fn render_changes_header(
         &self,
@@ -105,7 +121,7 @@ impl WorkspaceView {
             CheckState::Unchecked if any_staged => CheckState::Indeterminate,
             state => state,
         };
-        let blocked = self.mutation_blocker().is_some();
+        let blocked = self.mutation_blocker().is_some() || counts.conflicts > 0;
         let has_unstaged = fully_staged < visible;
         let scope = if filtered { "shown" } else { "all" };
         let label = if filtered {
@@ -151,22 +167,35 @@ impl WorkspaceView {
                     .text_color(colors.text_secondary)
                     .child(label),
             )
-            .child(
-                IconButton::new(
-                    "changes-discard-all",
-                    Icon::Trash2,
-                    if filtered {
-                        "Discard working-tree changes in shown files…"
-                    } else {
-                        "Discard all working-tree changes…"
-                    },
-                    theme,
+            .when(counts.conflicts > 0, |header| {
+                header.child(
+                    IconButton::new(
+                        "next-conflict",
+                        Icon::CircleAlert,
+                        "Select next conflict",
+                        theme,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.next_conflict(cx))),
                 )
-                .disabled(blocked || !has_unstaged)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.discard_visible(cx);
-                })),
-            )
+            })
+            .when(counts.conflicts == 0, |header| {
+                header.child(
+                    IconButton::new(
+                        "changes-discard-all",
+                        Icon::Trash2,
+                        if filtered {
+                            "Discard working-tree changes in shown files…"
+                        } else {
+                            "Discard all working-tree changes…"
+                        },
+                        theme,
+                    )
+                    .disabled(blocked || !has_unstaged)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.discard_visible(cx);
+                    })),
+                )
+            })
     }
 
     pub(super) fn render_commit_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -259,7 +288,7 @@ fn render_change_row(
             check_label,
             *theme,
         )
-        .disabled(!can_stage)
+        .disabled(!can_stage || change.is_conflicted())
         .on_click(cx.listener(move |view, _, _, cx| {
             view.toggle_file_staged(&path_for_check, cx);
         })),
@@ -276,6 +305,9 @@ fn render_change_row(
         },
     ));
 
+    if change.is_conflicted() {
+        return row.unstaged_badge(Icon::CircleAlert, StatusTone::Danger);
+    }
     if let Some(staged) = change.staged {
         let (icon, tone) = file_badge(staged);
         row = row.staged_badge(icon, tone);

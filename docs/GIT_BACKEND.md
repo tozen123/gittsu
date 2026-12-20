@@ -7,7 +7,7 @@
 | Interface | Methods | Owner |
 | --- | --- | --- |
 | `GitBackend` | `discover_repository`, `watch_repository`, `load_snapshot`, `load_file_diff`, `load_commit_detail`, `load_branches`, `load_remotes` | `GixGitBackend` |
-| `GitOperations` | `stage_paths`, `unstage_paths`, `apply_hunk`, `review_discard`, `discard_changes`, `commit`, `create_branch`, `switch_branch`, `fetch`, `pull`, `push`, `clone_repository` | `CliGitOperations` |
+| `GitOperations` | `open_conflict`, `resolve_conflict`, `stage_paths`, `unstage_paths`, `apply_hunk`, `review_discard`, `discard_changes`, `commit`, `create_branch`, `switch_branch`, `fetch`, `pull`, `push`, `clone_repository` | `CliGitOperations` |
 
 The snapshot includes recent history. Each read opens a worker-local `gix::Repository`. Only immutable results and a mutex-protected single-entry history cache are shared. The cache key includes the worktree root, full HEAD object ID, symbolic HEAD name and sorted pairs of peeled object ID and full ref name for branches, remotes and tags. Each scan reuses one packed-refs buffer for peeling and retains symbolic aliases under their original names. A failed ref scan bypasses the cache and reports incomplete labels alongside usable history. Failures remain retryable.
 
@@ -47,6 +47,16 @@ Every mutating method receives an `OperationContext`. A discard review is a sepa
 | Fetch and pull | Fetch updates remote-tracking refs. Pull uses fast-forward only with rebase disabled. Handle divergence outside the application |
 | Push or publish | Resolve the push remote independently of fetch using Git configuration. Check the reviewed tip, branch, destination, URL fingerprint and policy again. Pass one full source and destination refspec and disable automatic tag following. Set upstream on publication |
 | Clone | Clone to a new private sibling directory. Publish the completed worktree by rename only after checking the destination again. Cleanup is confined to the private staging area |
+
+### Conflict resolution
+
+The snapshot worker reconciles status with all nonzero index stages. A missing working copy can still be unmerged. Multiple stages count as one conflict. A file containing marker-like text with only a stage-zero entry remains an ordinary file.
+
+**Open in IDE** validates the snapshot review, the path's unmerged entries and the canonical working copy. The adapter launches the selected executable directly with one absolute file argument. Success means Windows accepted the launch. A running editor, a successful save or the absence of markers alone never proves resolution.
+
+**Mark resolved** reserves the same index lock as hunk staging. It rechecks repository, HEAD, branch, index stages and file type. It reads up to 1 MiB plus one byte, requires UTF-8 without NUL, checks standard and diff3 marker lines and consults Git's `conflict-marker-size` attribute for shorter markers. It stages one literal path into the private index with Git's normal filters. It verifies the resulting stage-zero blob, rereads the saved bytes and reviewed state, and publishes only after a cancellation check. Rejection leaves the real index and working copy untouched. Git may have written an unreachable object. Cooperative writers respect the index lock, external editors do not.
+
+Marker checks are conservative. Literal marker lines, custom encodings, symlinks, missing files, submodules and larger files may require resolution outside gittsu. For a modify/delete conflict, explicitly staging a present file keeps it. To accept deletion use Git externally. Refresh after external resolution, review the index and finish the original Git operation. No continue or abort command runs automatically.
 
 ### Hunk publication
 

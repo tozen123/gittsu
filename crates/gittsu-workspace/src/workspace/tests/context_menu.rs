@@ -239,3 +239,18 @@ fn opened_commit_and_its_files_have_distinct_context_actions(cx: &mut TestAppCon
         ]
     );
 }
+
+#[gpui::test]
+fn conflict_menu_keeps_copy_without_ordinary_file_actions(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snap = backend.load_snapshot(&backend.repositories()[0]).unwrap();
+    Arc::make_mut(&mut snap.changes)[1].unstaged = Some(FileStatus::Conflicted);
+    backend.insert_snapshot(snap);
+    let (_, ops, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    right_click(cx, "file-row-1");
+    assert!(cx.debug_bounds("ctx-change-stage").is_none());
+    assert!(cx.debug_bounds("ctx-change-unstage").is_none());
+    assert!(cx.debug_bounds("ctx-change-discard").is_none());
+    click(cx, "ctx-change-copy-rel-path");
+    assert_eq!(ops.calls(), vec![]);
+}

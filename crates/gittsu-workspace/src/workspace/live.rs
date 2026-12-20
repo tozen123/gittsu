@@ -143,7 +143,9 @@ impl WorkspaceView {
     }
 
     pub(super) fn drain_changes(&mut self, cx: &mut Context<Self>) {
+        // Windows can reactivate the window before the editor picker returns.
         if !self.live.pending
+            || self.conflict_editor.choosing
             || self.operation.is_some()
             || self.state.load_state().is_loading()
             // Dialogs that hold user input or a sign-in wait; a reload would close them.

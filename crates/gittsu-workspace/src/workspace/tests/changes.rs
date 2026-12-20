@@ -421,3 +421,77 @@ fn scroll_large_changes_and_both_diff_layouts(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds("split-diff-row-19999").is_some());
     }
 }
+
+#[gpui::test]
+fn conflicts_use_explicit_editor_and_resolution_controls(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snap = backend.load_snapshot(&backend.repositories()[0]).unwrap();
+    let change = &mut Arc::make_mut(&mut snap.changes)[1];
+    change.staged = Some(FileStatus::Conflicted);
+    change.unstaged = Some(FileStatus::Conflicted);
+    backend.insert_snapshot(snap);
+    let services = WorkspaceServices {
+        pick_editor: Some(Arc::new(|| Some("editor.exe".into()))),
+        ..WorkspaceServices::default()
+    };
+    let (view, ops, cx) = workspace_with_operations(cx, backend, services);
+    cx.simulate_resize(gpui::size(px(900.), px(460.)));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("file-row-1").unwrap();
+    let checkbox = cx.debug_bounds("file-check-1").unwrap();
+    assert!(row.size.height >= px(20.) && row.size.width - checkbox.size.width > px(100.));
+    click(cx, "changes-check-all");
+    click(cx, "file-check-1");
+    click(cx, "file-row-1");
+    view.update(cx, |ws, cx| {
+        assert_eq!(ws.state.selected_file(), Some(Path::new("src/main.rs")));
+        assert_eq!(ws.state.counts().conflicts, 1);
+        assert_eq!(ws.state.counts().staged, 1);
+        assert!(!ws.toggle_file_staged(Path::new("src/main.rs"), cx));
+        assert!(ws.hunk_action_label().is_none());
+        ws.request_discard(None, cx);
+        assert!(ws.dialog.is_none());
+    });
+    assert_eq!(ops.calls(), vec![]);
+    click(cx, "file-row-0");
+    click(cx, "next-conflict");
+    click(cx, "conflict-open");
+    assert_eq!(
+        ops.calls(),
+        vec![MockOperationCall::OpenConflict(
+            "src/main.rs".into(),
+            "editor.exe".into()
+        )]
+    );
+    click(cx, "conflict-resolve");
+    assert_eq!(
+        ops.calls().last(),
+        Some(&MockOperationCall::ResolveConflict("src/main.rs".into()))
+    );
+}
+
+#[gpui::test]
+fn editor_picker_ignores_a_stale_selection_and_cancellation(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    let mut snap = backend.load_snapshot(&backend.repositories()[0]).unwrap();
+    for change in Arc::make_mut(&mut snap.changes) {
+        change.unstaged = Some(FileStatus::Conflicted);
+    }
+    backend.insert_snapshot(snap);
+    let calls = AtomicUsize::new(0);
+    let services = WorkspaceServices {
+        pick_editor: Some(Arc::new(move || {
+            (calls.fetch_add(1, Ordering::SeqCst) == 0).then(|| PathBuf::from("editor.exe"))
+        })),
+        ..WorkspaceServices::default()
+    };
+    let (view, ops, cx) = workspace_with_operations(cx, backend, services);
+    view.update(cx, |ws, cx| {
+        ws.choose_conflict_editor(false, cx);
+        ws.select_file(Path::new("src/main.rs"), cx);
+    });
+    cx.run_until_parked();
+    click(cx, "conflict-open");
+    assert_eq!(ops.calls(), vec![]);
+    assert!(cx.debug_bounds("conflict-choose").is_none());
+}

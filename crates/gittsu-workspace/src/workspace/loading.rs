@@ -385,6 +385,10 @@ impl WorkspaceView {
                     self.clear_diff_cache();
                     return;
                 };
+                if change.is_conflicted() {
+                    self.clear_diff_cache();
+                    return;
+                }
                 if !change.has_side(self.diff_side) {
                     self.diff_side = change.default_diff_side();
                 }

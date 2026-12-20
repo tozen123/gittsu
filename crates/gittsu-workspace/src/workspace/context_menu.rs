@@ -202,12 +202,19 @@ impl WorkspaceView {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(self.render_change_stage_section(change, blocker, cx))
-            .child(self.context_menu_divider())
-            .child(self.render_change_ignore_section(change, &relative_display, blocker, cx))
-            .child(self.context_menu_divider())
+            .when(!change.is_conflicted(), |menu| {
+                menu.child(self.render_change_stage_section(change, blocker, cx))
+                    .child(self.context_menu_divider())
+                    .child(self.render_change_ignore_section(
+                        change,
+                        &relative_display,
+                        blocker,
+                        cx,
+                    ))
+                    .child(self.context_menu_divider())
+            })
             .child(self.render_change_copy_section(full_path_display, relative_display, cx))
-            .when(full_path.is_some(), |el| {
+            .when(full_path.is_some() && !change.is_conflicted(), |el| {
                 el.child(self.context_menu_divider())
                     .child(self.render_change_system_section(change.path.clone(), is_deleted, cx))
             })

@@ -963,6 +963,10 @@ fn local_cancellation_and_missing_nested_checkout_preserve_both_indexes() {
         ops.stage_paths(&repo, &paths, &OperationContext::detached()),
         Err(GitError::StaleContent { .. })
     ));
+    assert!(matches!(
+        ops.unstage_paths(&repo, &paths, &OperationContext::detached()),
+        Err(GitError::StaleContent { .. })
+    ));
     assert_eq!(
         fs::read(outer.join(".git/index")).expect("outer index"),
         outer_index
@@ -1154,4 +1158,93 @@ fn unresolved_configured_upstream_does_not_offer_publication() {
         branch.sync_action(),
         gittsu_core::SyncAction::PublishBranch
     ));
+}
+
+#[test]
+fn resolves_only_the_selected_reviewed_merge_path() -> Result<(), GitError> {
+    let sandbox = Sandbox::new();
+    let dir = sandbox.repo(
+        "merge",
+        &[
+            ("a file.txt", "base\n"),
+            ("deleted", "base\n"),
+            ("normal", "one\n"),
+        ],
+    );
+    sandbox.git(&dir, &["switch", "-c", "incoming"]);
+    write(&dir, "a file.txt", "incoming\n");
+    write(&dir, "deleted", "incoming\n");
+    sandbox.git(&dir, &["commit", "-am", "incoming"]);
+    sandbox.git(&dir, &["switch", "main"]);
+    write(&dir, "a file.txt", "ours\n");
+    sandbox.git(&dir, &["rm", "deleted"]);
+    sandbox.git(&dir, &["commit", "-am", "ours"]);
+    let merge = Command::new("git")
+        .current_dir(&dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", &sandbox.config_file)
+        .args(["merge", "incoming"])
+        .output()
+        .unwrap();
+    assert_eq!(merge.status.code(), Some(1));
+    let snap = snapshot(&dir);
+    let repo = &snap.summary;
+    let review = snap.commit_review.unwrap();
+    let ops = sandbox.ops();
+    let ctx = OperationContext::detached();
+    let path = Path::new("a file.txt");
+    assert!(change(&snap, "a file.txt").unwrap().is_conflicted());
+    assert!(change(&snap, "deleted").unwrap().is_conflicted());
+    let before = sandbox.git(&dir, &["ls-files", "-u"]);
+    assert!(ops.stage_paths(repo, &[path.into()], &ctx).is_err());
+    assert!(ops.unstage_paths(repo, &[path.into()], &ctx).is_err());
+    assert!(ops.resolve_conflict(repo, path, review, &ctx).is_err());
+    fs::remove_file(dir.join("deleted")).unwrap();
+    assert!(change(&snapshot(&dir), "deleted").unwrap().is_conflicted());
+    assert!(
+        ops.resolve_conflict(repo, Path::new("deleted"), review, &ctx)
+            .is_err()
+    );
+    write(&dir, "a file.txt", "binary\0data");
+    assert!(ops.resolve_conflict(repo, path, review, &ctx).is_err());
+    write(&dir, "a file.txt", "resolved\n");
+    write(&dir, "editor.exe", "invalid");
+    assert!(matches!(
+        ops.open_conflict(repo, path, review, &dir.join("editor.exe"), &ctx),
+        Err(GitError::InvalidInput { .. })
+    ));
+    let cancelled = OperationContext::detached();
+    cancelled.cancel.cancel();
+    assert!(
+        ops.resolve_conflict(repo, path, review, &cancelled)
+            .is_err()
+    );
+    write(&dir, ".git/index.lock", "held");
+    assert!(ops.resolve_conflict(repo, path, review, &ctx).is_err());
+    assert_eq!(
+        fs::read_to_string(dir.join(".git/index.lock")).unwrap(),
+        "held"
+    );
+    fs::remove_file(dir.join(".git/index.lock")).unwrap();
+    write(&dir, "normal", "two\n");
+    sandbox.git(&dir, &["add", "normal"]);
+    assert!(matches!(
+        ops.resolve_conflict(repo, path, review, &ctx),
+        Err(GitError::StaleContent { .. })
+    ));
+    assert_eq!(sandbox.git(&dir, &["ls-files", "-u"]), before);
+    let fresh = snapshot(&dir).commit_review.unwrap();
+    ops.resolve_conflict(repo, path, fresh, &ctx)?;
+    assert_eq!(sandbox.git(&dir, &["show", ":a file.txt"]), "resolved\n");
+    assert_eq!(sandbox.git(&dir, &["show", ":normal"]), "two\n");
+    assert!(change(&snapshot(&dir), "deleted").unwrap().is_conflicted());
+    assert!(
+        !change(&snapshot(&dir), "a file.txt")
+            .unwrap()
+            .is_conflicted()
+    );
+    assert!(ops.resolve_conflict(repo, path, fresh, &ctx).is_err());
+    sandbox.git(&dir, &["add", "-u"]);
+    assert!(!snapshot(&dir).changes.iter().any(FileChange::is_conflicted));
+    Ok(())
 }

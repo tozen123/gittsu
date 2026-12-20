@@ -522,6 +522,16 @@ fn read_status_changes(repo: &gix::Repository) -> Result<Vec<FileChange>, GitErr
         }
     }
 
+    // Worktree status can omit a missing path or report a deletion after a
+    // conflict. Nonzero index stages are authoritative for every conflict kind.
+    let index = repo.index_or_empty().map_err(|_| review::stale())?;
+    for item in index.entries().iter().filter(|item| item.stage_raw() != 0) {
+        let path = bstr_to_pathbuf(item.path(&index))?;
+        let change = entry_or_insert(&mut entries, path);
+        change.previous_path = None;
+        change.staged = Some(FileStatus::Conflicted);
+        change.unstaged = Some(FileStatus::Conflicted);
+    }
     Ok(entries.into_values().collect())
 }
 

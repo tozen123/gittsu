@@ -9,6 +9,7 @@
 mod branches;
 mod clone;
 mod commit;
+pub(super) mod conflicts;
 pub(super) mod context_actions;
 mod discard;
 mod staging;
@@ -32,6 +33,10 @@ const PROGRESS_POLL_INTERVAL: Duration = Duration::from_millis(120);
 /// Kind of repository mutation in flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationKind {
+    /// Opening the working copy in an IDE.
+    OpenConflict,
+    /// Staging a reviewed resolution.
+    ResolveConflict,
     /// Staging whole files.
     Stage,
     /// Unstaging whole files.

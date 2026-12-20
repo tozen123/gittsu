@@ -57,6 +57,8 @@ pub(super) fn format_relative_elapsed(elapsed: Duration) -> String {
 #[must_use]
 pub(super) const fn activity_verb_for_operation(kind: OperationKind) -> &'static str {
     match kind {
+        OperationKind::OpenConflict => "Opened in IDE",
+        OperationKind::ResolveConflict => "Staged resolution",
         OperationKind::Stage => "Staged",
         OperationKind::Unstage => "Unstaged",
         OperationKind::Hunk => "Updated hunk",

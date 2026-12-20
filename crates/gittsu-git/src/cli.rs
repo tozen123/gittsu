@@ -9,6 +9,7 @@
 //! and with literal pathspecs. Paths are passed through stdin (`--pathspec-from-file`)
 //! where Git supports it, so long selections never hit command-line length limits.
 
+mod conflicts;
 mod diagnostics;
 mod runner;
 pub use diagnostics::classify_failure;
@@ -199,7 +200,43 @@ fn current_branch_name(repo: &gix::Repository) -> Result<Option<String>, GitErro
         })
 }
 
+fn reserve_index(index: &Path) -> Result<tempfile::TempPath, GitError> {
+    let lock = tempfile::Builder::new()
+        .prefix("index.lock")
+        .rand_bytes(0)
+        .tempfile_in(index.parent().ok_or_else(stale)?)
+        .map_err(|_| GitError::CommandFailed {
+            operation: "update index",
+            message: "Cannot reserve the index. Wait for other Git operations to finish.".into(),
+            detail: String::new(),
+        })?
+        .into_temp_path();
+    std::fs::copy(index, &lock).map_err(|_| stale())?;
+    Ok(lock)
+}
+
 impl GitOperations for CliGitOperations {
+    fn open_conflict(
+        &self,
+        repo: &RepositorySummary,
+        path: &Path,
+        review: gittsu_core::CommitReview,
+        editor: &Path,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        conflicts::open(repo, path, review, editor, ctx)
+    }
+
+    fn resolve_conflict(
+        &self,
+        repo: &RepositorySummary,
+        path: &Path,
+        review: gittsu_core::CommitReview,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        conflicts::resolve(self, repo, path, review, ctx)
+    }
+
     fn stage_paths(
         &self,
         repo: &RepositorySummary,
@@ -209,6 +246,7 @@ impl GitOperations for CliGitOperations {
         if paths.is_empty() {
             return Ok(());
         }
+        conflicts::guard_paths(repo, paths)?;
         self.command("stage", &repo.path)
             .args([
                 "add",
@@ -231,6 +269,7 @@ impl GitOperations for CliGitOperations {
             return Ok(());
         }
         // `git reset <paths>` also works on an unborn branch (it unstages to an empty tree).
+        conflicts::guard_paths(repo, paths)?;
         self.command("unstage", &repo.path)
             .args([
                 "reset",
@@ -253,18 +292,7 @@ impl GitOperations for CliGitOperations {
         // Reserve Git's real index.lock before re-reading. Git updates the private
         // copy via index.lock.lock, then one rename publishes the verified entry.
         let index = gix_repo.index_path();
-        let lock = tempfile::Builder::new()
-            .prefix("index.lock")
-            .rand_bytes(0)
-            .tempfile_in(index.parent().ok_or_else(stale)?)
-            .map_err(|_| GitError::CommandFailed {
-                operation: "stage hunk",
-                message: "Cannot reserve the index. Wait for other Git operations to finish."
-                    .into(),
-                detail: String::new(),
-            })?
-            .into_temp_path();
-        std::fs::copy(&index, &lock).map_err(|_| stale())?;
+        let lock = reserve_index(&index)?;
         let change = FileChange {
             path: hunk.path.clone(),
             previous_path: None,

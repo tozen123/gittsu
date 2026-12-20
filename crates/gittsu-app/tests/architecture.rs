@@ -167,6 +167,7 @@ fn scanner_visits_nested_operations_and_views() {
         "workspace/git_actions/staging.rs",
         "workspace/git_actions/discard.rs",
         "workspace/git_actions/commit.rs",
+        "workspace/git_actions/conflicts.rs",
         "workspace/git_actions/branches.rs",
         "workspace/git_actions/sync.rs",
         "workspace/git_actions/clone.rs",
@@ -191,6 +192,7 @@ fn git_actions_keep_one_shared_write_lifecycle() {
     assert!(coordinator.contains("fn start_operation<"));
     for (module, entry) in [
         ("staging", "stage_paths"),
+        ("conflicts", "mark_resolved"),
         ("discard", "confirm_discard"),
         ("commit", "commit"),
         ("branches", "switch_branch"),

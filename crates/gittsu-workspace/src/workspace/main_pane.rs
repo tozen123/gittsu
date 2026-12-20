@@ -83,6 +83,9 @@ impl WorkspaceView {
                     .into_any_element();
                 };
 
+                if change.is_conflicted() {
+                    return self.render_conflict(change, cx).into_any_element();
+                }
                 self.render_file_diff_pane(change, cx).into_any_element()
             }
             SidebarTab::History => match &snapshot.history {

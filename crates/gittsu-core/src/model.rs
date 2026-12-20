@@ -534,6 +534,12 @@ impl FileChange {
         self.staged.is_some() && self.unstaged.is_some()
     }
 
+    /// An unmerged index entry must be resolved explicitly.
+    #[must_use]
+    pub const fn is_conflicted(&self) -> bool {
+        matches!(self.primary_status(), FileStatus::Conflicted)
+    }
+
     /// Returns the most salient status for compact indicators (preferring conflicted, then unstaged, then staged).
     #[must_use]
     pub const fn primary_status(&self) -> FileStatus {

@@ -141,3 +141,14 @@ For 0.4.2 require a bounded successful exit and the correct recorded recent path
 Run `./scripts/smoke.ps1 -LiveChanges -DelayMs 7000` to edit a new file 50 times after the initial repository opens. The check reads the app's debug snapshot counts and requires the added file to appear without a refresh action. Record the number of reads including startup. This checks the native event path. The live_refresh integration test creates two files in a real temporary checkout, clicks the second row and checks the updated diff after an external rewrite. Headless GPUI tests verify acceptance, selection and draft behavior.
 
 Manually verify high DPI, resizing, scrolling, keyboard focus indicators, first commit, cancellation and retry. With a native screen reader check announcements for labels, checked, mixed, unchecked and disabled states. Record OS and reader versions. A headless test or timed launch cannot verify those announcements or GPU output. See [performance](PERFORMANCE.md) for the release example and measurement boundaries.
+
+### Conflict resolution regression matrix
+
+| Scenario | Required evidence |
+| --- | --- |
+| Real merge with content and modify/delete conflicts | Both paths remain conflicted even when the second working copy is missing. Ordinary stage and unstage reject the unmerged path. |
+| Saved text and staged output | Reject remaining marker lines, NUL, invalid UTF-8 and excess size. Check the filtered blob. Stage only the chosen path, preserving another conflict and unrelated index content. |
+| Stale or blocked resolution | External staging, a competing index lock, cancellation and replay after success must fail without removing another writer's lock. |
+| GPUI Changes at 900 by 460 | Measure row and usable width, click the second file, jump to a conflict, check bulk and context actions, and verify separate editor and resolution calls. |
+| Picker lifecycle | Ignore cancellation and changed selection. Queue live notifications during selection and restore normal display after external resolution. |
+| Manual Windows release check | Open a disposable merge in a trusted IDE with a path containing spaces. Save, retry with markers, then remove markers and stage. Verify the reviewed result in Git. Check Change IDE and a repository switch with a picker open. |

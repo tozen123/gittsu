@@ -162,3 +162,32 @@ fn scoped_refresh_reuses_only_unaffected_completed_diffs(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(reads(), 7);
 }
+
+#[gpui::test]
+fn live_resolution_waits_for_editor_picker_then_restores_diff(cx: &mut TestAppContext) {
+    let mut initial = make_snapshot("repo:a", "a", &["file.txt"]);
+    let resolved = initial.clone();
+    Arc::make_mut(&mut initial.changes)[0].unstaged = Some(FileStatus::Conflicted);
+    let repos = vec![initial.summary.clone()];
+    let backend = Arc::new(SequencedBackend::new(vec![Ok(initial), Ok(resolved)]));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| WorkspaceView::new(backend.clone(), repos, window, cx));
+    cx.run_until_parked();
+    let changed = backend.signals.lock().unwrap()[0].clone();
+    view.update(cx, |ws, _| ws.conflict_editor.choosing = true);
+    changed(std::time::Instant::now().into());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("conflict-resolve").is_some());
+    view.update(cx, |ws, cx| {
+        assert_eq!(ws.request_generation(), 1);
+        ws.conflict_editor.choosing = false;
+        ws.drain_changes(cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("conflict-resolve").is_none());
+    cx.read(|cx| {
+        let ws = view.read(cx);
+        assert_eq!(ws.state.counts().conflicts, 0);
+        assert_eq!(ws.state.selected_file(), Some(Path::new("file.txt")));
+    });
+}

@@ -326,6 +326,31 @@ impl fmt::Debug for OperationContext {
 /// never report a failure as success, and must leave the repository untouched when
 /// they return an error before starting the underlying Git command.
 pub trait GitOperations: Send + Sync {
+    /// Open one reviewed conflict in a user-selected IDE.
+    ///
+    /// # Errors
+    /// Fails for stale conflicts, unsafe paths or launch errors.
+    fn open_conflict(
+        &self,
+        repo: &RepositorySummary,
+        path: &Path,
+        review: crate::CommitReview,
+        editor: &Path,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError>;
+
+    /// Stage one saved text resolution without modifying the working tree.
+    ///
+    /// # Errors
+    /// Fails for stale, unsupported or unresolved content and index errors.
+    fn resolve_conflict(
+        &self,
+        repo: &RepositorySummary,
+        path: &Path,
+        review: crate::CommitReview,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError>;
+
     /// Stages the working-tree state of `paths` (additions, edits, and deletions).
     ///
     /// # Errors

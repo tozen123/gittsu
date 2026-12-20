@@ -507,12 +507,12 @@ impl RepositoryState {
 fn count_changes<'a>(changes: impl Iterator<Item = &'a FileChange>) -> ChangeCounts {
     let mut counts = ChangeCounts::default();
     for change in changes {
+        if change.is_conflicted() {
+            counts.conflicts += 1;
+            continue;
+        }
         counts.staged += usize::from(change.has_staged());
         counts.fully_staged += usize::from(change.has_staged() && !change.has_unstaged());
-        counts.conflicts += usize::from(
-            change.staged == Some(crate::FileStatus::Conflicted)
-                || change.unstaged == Some(crate::FileStatus::Conflicted),
-        );
     }
     counts
 }

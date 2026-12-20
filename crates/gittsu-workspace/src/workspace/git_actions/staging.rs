@@ -18,9 +18,18 @@ const fn fully_staged(change: &FileChange) -> bool {
 }
 
 impl WorkspaceView {
+    fn includes_conflict(&self, paths: &[PathBuf]) -> bool {
+        self.state.counts().conflicts > 0
+            && self.state.snapshot().is_some_and(|snap| {
+                snap.changes
+                    .iter()
+                    .any(|change| change.is_conflicted() && paths.contains(&change.path))
+            })
+    }
+
     /// Stages the working-tree state of `paths`.
     pub fn stage_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> bool {
-        if paths.is_empty() {
+        if paths.is_empty() || self.includes_conflict(&paths) {
             return false;
         }
         self.start_repository_operation(
@@ -34,7 +43,7 @@ impl WorkspaceView {
 
     /// Unstages `paths`, keeping their working-tree content.
     pub fn unstage_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> bool {
-        if paths.is_empty() {
+        if paths.is_empty() || self.includes_conflict(&paths) {
             return false;
         }
         self.start_repository_operation(
@@ -67,7 +76,7 @@ impl WorkspaceView {
     /// Header checkbox: unstages every shown file when all of them are fully staged,
     /// otherwise stages every shown file. Files hidden by the filter are left untouched.
     pub fn toggle_all_staged(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.state.visible_file_count() == 0 {
+        if self.state.visible_file_count() == 0 || self.state.visible_counts().conflicts > 0 {
             return false;
         }
         let all_staged = self.state.visible_files().all(fully_staged);
@@ -108,6 +117,9 @@ impl WorkspaceView {
             return None;
         }
         let change = self.state.selected_file_change()?;
+        if change.is_conflicted() {
+            return None;
+        }
         let status = match self.diff_side {
             DiffSide::Unstaged => change.unstaged,
             DiffSide::Staged => change.staged,

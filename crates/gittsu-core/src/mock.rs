@@ -292,6 +292,10 @@ fn build_clean_fixture() -> RepositorySnapshot {
 pub enum MockOperationCall {
     /// [`GitOperations::stage_paths`].
     Stage(Vec<PathBuf>),
+    /// User-selected editor and conflicted file.
+    OpenConflict(PathBuf, PathBuf),
+    /// Explicitly stage a conflict resolution.
+    ResolveConflict(PathBuf),
     /// [`GitOperations::unstage_paths`].
     Unstage(Vec<PathBuf>),
     /// [`GitOperations::apply_hunk`].
@@ -335,6 +339,8 @@ impl MockOperationCall {
     #[must_use]
     pub const fn key(&self) -> &'static str {
         match self {
+            Self::OpenConflict(..) => "open conflict",
+            Self::ResolveConflict(_) => "resolve conflict",
             Self::Stage(_) => "stage",
             Self::Unstage(_) => "unstage",
             Self::ApplyHunk(_) => "apply_hunk",
@@ -440,6 +446,35 @@ impl MockGitOperations {
 }
 
 impl GitOperations for MockGitOperations {
+    fn open_conflict(
+        &self,
+        repo: &RepositorySummary,
+        path: &std::path::Path,
+        _: crate::CommitReview,
+        editor: &std::path::Path,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        self.record(
+            ctx,
+            Some(repo),
+            MockOperationCall::OpenConflict(path.into(), editor.into()),
+        )
+    }
+
+    fn resolve_conflict(
+        &self,
+        repo: &RepositorySummary,
+        path: &std::path::Path,
+        _: crate::CommitReview,
+        ctx: &OperationContext,
+    ) -> Result<(), GitError> {
+        self.record(
+            ctx,
+            Some(repo),
+            MockOperationCall::ResolveConflict(path.into()),
+        )
+    }
+
     fn stage_paths(
         &self,
         repo: &RepositorySummary,

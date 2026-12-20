@@ -82,6 +82,8 @@ pub struct WorkspaceServices {
     pub initial_folder: Option<PathBuf>,
     /// Blocking native folder picker invoked on GPUI's background executor.
     pub pick_folder: Option<FolderPickerFn>,
+    /// Choose a trusted editor executable on a worker.
+    pub pick_editor: Option<Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>>,
     /// Resolve the current checkout's files and folders for the system shell.
     pub shell_target: Option<ShellTargetFn>,
     /// Persistence hook invoked on GPUI's background executor when a repository opens cleanly.
@@ -113,6 +115,7 @@ impl Default for WorkspaceServices {
             initial_folder: None,
             pick_folder: None,
             shell_target: None,
+            pick_editor: None,
             record_recent_repo: None,
             git_operations: None,
             git_version: None,
@@ -148,6 +151,7 @@ pub struct WorkspaceView {
     theme_preference: ThemePreference,
     system_appearance: ThemeMode,
     // Folder choices outlive same-repository reads, including refresh on focus.
+    conflict_editor: git_actions::conflicts::EditorState,
     navigation_generation: u64,
     request_generation: u64,
     active_load_task: Option<Task<()>>,
@@ -263,6 +267,7 @@ impl WorkspaceView {
             theme,
             theme_preference,
             system_appearance,
+            conflict_editor: git_actions::conflicts::EditorState::default(),
             navigation_generation: 0,
             request_generation: 0,
             active_load_task: None,

@@ -11,6 +11,13 @@ impl WorkspaceView {
         let Some(snapshot) = self.state.snapshot() else {
             return;
         };
+        if self.state.counts().conflicts > 0
+            && snapshot.changes.iter().any(|change| {
+                change.is_conflicted() && paths.is_none_or(|paths| paths.contains(&change.path))
+            })
+        {
+            return;
+        }
         let changes: Vec<FileChange> = snapshot
             .changes
             .iter()

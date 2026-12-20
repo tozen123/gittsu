@@ -439,6 +439,15 @@ pub fn reduced_motion() -> bool {
         .map_or(true, |enabled| !enabled)
 }
 
+/// Prompt for a trusted installed editor. Invoke only on a background worker.
+#[must_use]
+pub fn pick_conflict_editor() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Choose an installed IDE or text editor")
+        .add_filter("Editor executable", &["exe"])
+        .pick_file()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

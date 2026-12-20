@@ -52,6 +52,12 @@ A live update uses the existing refresh state. Keep the previous list visible wh
 - Checkboxes expose checked, mixed and unchecked states. Disabled checkboxes skip keyboard activation. Use Space on a focused checkbox to toggle it.
 - Keep branch choices virtualized. Show the remote prefix for tracking branches. For a push, show the resolved remote and destination branch. Label unknown and capped tracking without presenting zero as an exact count.
 
+### Conflicts in Changes
+
+Use one danger alert per conflicted file and keep the unresolved count separate from staged changes. The alert in the Changes header selects the next visible conflict and wraps around. The filter still scopes the list. Disable the bulk checkbox and replace bulk discard while conflicts are visible. Keep copy actions in the conflict context menu.
+
+The main pane shows the path and **Open in IDE** beside **Mark resolved**. On first use, choose the installed editor executable. Remember a successful launch for this window and offer **Change IDE**. Saving alone keeps the conflict open. Marking resolved stages the current file, then refreshes the repository. Failures appear through the standard operation notice. Without supported Git, show the conflict and allow external resolution and refresh.
+
 ## Resizable Sidebar
 
 Drag the `6px` handle on the sidebar's right edge to resize the Changes/History sidebar. The handle shows a column-resize cursor and a `2px` accent line while dragging; double-click it to restore the default `310px`. The width is clamped between `SIDEBAR_MIN_WIDTH` (`220px`) and `SIDEBAR_MAX_WIDTH` (`640px`), and always leaves `MAIN_PANE_MIN_WIDTH` (`360px`) for the diff pane. The repository header section and its dropdown follow the sidebar width, so the header stays aligned with the columns below.
