@@ -19,7 +19,7 @@ The header follows the familiar desktop Git client layout: full-height, two-line
 
 | Section | Width | Caption (muted, `10px`) | Title (semibold, `12px`) | Behavior |
 | --- | --- | --- | --- | --- |
-| Repository selector | Current sidebar width (default `310px`); follows the sidebar when it is resized | `Current repository` | Repository name | Dropdown caret; opens the recent-repository popover anchored directly beneath it. Scroll the recents independently so Open Repository stays visible even at the 20-entry limit |
+| Repository selector | Current sidebar width (default `310px`); follows the sidebar when it is resized | `Current repository` | Repository name | Open a sidebar-width picker under the header. Pin Filter and Add above the scrolling list. Show three recent entries, then group remaining checkouts by GitHub owner or Local without duplicates. Highlight the current checkout with a check mark and show its known sync direction |
 | Branch selector | `TOOLBAR_SECTION_WIDTH` (`210px`) | `Current branch` | Branch / unborn / detached label | Dropdown caret; opens the branch menu (local and remote branches, `New Branch…`) |
 | Sync call to action | `TOOLBAR_SECTION_WIDTH` (`210px`) | Context description (for example `Check for remote changes`, `2 commits ahead`), or the live progress phase and percent while running | `Publish branch`, `Fetch origin`, `Pull origin`, or `Push origin` | Derived from `BranchInfo::sync_action()`; runs the operation. While any operation runs it shows progress and a cancel button appears |
 | Utilities (right) | content | - | - | Pull request badge (signed in to GitHub, open pull request for the branch), `Read-only` badge (only when Git is unavailable), refresh button with busy state, and the hamburger (`Menu`) button |

@@ -548,6 +548,7 @@ impl WorkspaceView {
                 for (id, slug) in resolved {
                     view.github.repo_slugs.insert(id, slug);
                 }
+                view.update_repository_rows(cx);
                 cx.notify();
             });
         }));
@@ -766,6 +767,7 @@ impl WorkspaceView {
             self.github
                 .repo_slugs
                 .insert(key.repo.clone(), SharedString::from(gh.slug()));
+            self.update_repository_rows(cx);
         }
         if let Some(link) = self.github.link.as_mut() {
             link.repo = repo;

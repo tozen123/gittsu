@@ -57,11 +57,16 @@ impl WorkspaceView {
         .dropdown(true)
         .active(self.is_menu_open(OpenMenu::Repository))
         .focus_handle(self.repo_selector_focus_handle.clone())
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_click(cx.listener(|this, _, window, cx| {
             if this.repositories.is_empty() && this.services.pick_folder.is_some() {
                 this.open_repository_dialog(cx);
             } else {
                 this.toggle_menu(OpenMenu::Repository, cx);
+                if this.is_menu_open(OpenMenu::Repository) {
+                    this.focus_repository_filter(window, cx);
+                } else {
+                    window.focus(&this.repo_selector_focus_handle, cx);
+                }
             }
         }))
     }
@@ -327,130 +332,6 @@ impl WorkspaceView {
                         this.toggle_menu(OpenMenu::App, cx);
                     })),
             )
-    }
-
-    pub(super) fn render_repo_dropdown(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme;
-        let colors = theme.colors;
-        let typography = theme.typography;
-
-        div()
-            .id("repo-selector-popover")
-            .max_h(gpui::relative(0.72))
-            // Keep the backdrop from dismissing the menu before a row receives its click.
-            .occlude()
-            .absolute()
-            .top(px(ControlMetrics::TOOLBAR_HEIGHT))
-            .left_0()
-            .w(px(self.sidebar_width))
-            .p(px(Spacing::XS))
-            .rounded(px(ControlMetrics::RADIUS_MD))
-            .bg(colors.surface_elevated)
-            .border_1()
-            .border_color(colors.border)
-            .flex()
-            .flex_col()
-            .gap(px(Spacing::XS))
-            .child(
-                div()
-                    .px(px(Spacing::SM))
-                    .py(px(Spacing::XS))
-                    .text_size(px(typography.caption))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(colors.text_muted)
-                    .child("Recent Repositories"),
-            )
-            .child(self.recent_repository_list(cx))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .mt(px(Spacing::XS))
-                    .pt(px(Spacing::XS))
-                    .border_t_1()
-                    .border_color(colors.border_subtle)
-                    .child(
-                        Button::new("repo-menu-open-folder", "Open Repository… (Ctrl+O)", theme)
-                            .variant(ButtonVariant::Primary)
-                            .full_width()
-                            .disabled(self.services.pick_folder.is_none())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.open_repository_dialog(cx);
-                            })),
-                    ),
-            )
-            .with_animation("recent-entry", motion::reveal(motion::SNAPPY), |el, t| {
-                el.opacity(0.94 + 0.06 * t)
-            })
-    }
-
-    fn recent_repository_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let active_id = self.active_repo_id.as_ref();
-        let colors = self.theme.colors;
-        let typography = self.theme.typography;
-        div()
-            .id("repo-menu-list")
-            .debug_selector(|| "repo-menu-list".to_owned())
-            .min_h_0()
-            .overflow_y_scroll()
-            .children(self.repositories.iter().enumerate().map(|(idx, repo)| {
-                let is_active = active_id == Some(&repo.id);
-                let repo_id = repo.id.clone();
-                let display_name: SharedString = self
-                    .github
-                    .repo_slugs
-                    .get(&repo.id)
-                    .cloned()
-                    .unwrap_or_else(|| repo.name.clone().into());
-                let path_display = gittsu_core::model::format_display_path(&repo.path);
-
-                let row = div()
-                    .id(("repo-menu-item", idx))
-                    .aria_label(format!("{display_name}, {path_display}"))
-                    .debug_selector(move || format!("repo-menu-item-{idx}"))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(Spacing::SM))
-                    .px(px(Spacing::SM))
-                    .py(px(Spacing::XS))
-                    .rounded(px(ControlMetrics::RADIUS_SM))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_repository(repo_id.clone(), cx);
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(px(typography.body))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(colors.text_primary)
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .child(display_name),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(typography.caption))
-                                    .text_color(colors.text_muted)
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .child(path_display),
-                            ),
-                    );
-                let base = if is_active {
-                    colors.surface_selected
-                } else {
-                    colors.surface_elevated
-                };
-                motion::HoverRow::new(row, base, colors.surface_hover)
-            }))
     }
 
     /// One radio row in the hamburger menu's appearance section.

@@ -468,10 +468,12 @@ fn open_repository_routes_stay_reachable_with_twenty_recents(cx: &mut TestAppCon
     cx.run_until_parked();
     click(cx, "toolbar-repo-selector");
     let list = cx.debug_bounds("repo-menu-list").expect("recent list");
+    click(cx, "repo-menu-add");
     let open = cx
         .debug_bounds("repo-menu-open-folder")
         .expect("open button");
-    assert!(list.size.height > px(40.) && list.bottom() <= open.top());
+    assert!(list.size.height > px(40.) && list.bottom() <= px(480.));
+    assert!(open.bottom() <= cx.debug_bounds("repo-menu-list").expect("list").top());
     assert!(open.bottom() <= px(480.));
     click(cx, "repo-menu-open-folder");
     cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&second.id)));
@@ -482,6 +484,7 @@ fn open_repository_routes_stay_reachable_with_twenty_recents(cx: &mut TestAppCon
     cx.run_until_parked();
     cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&second.id)));
     click(cx, "toolbar-repo-selector");
+    click(cx, "repo-menu-add");
     click(cx, "repo-menu-open-folder");
     cx.read(|cx| {
         let ws = view.read(cx);
@@ -494,5 +497,56 @@ fn open_repository_routes_stay_reachable_with_twenty_recents(cx: &mut TestAppCon
                 .id,
             second.id
         );
+    });
+}
+
+#[gpui::test]
+fn repository_picker_filters_grouped_rows_and_opens_clone(cx: &mut TestAppContext) {
+    let mut backend = MockGitBackend::standard();
+    for i in 3..20 {
+        let snapshot = make_snapshot(&format!("repo:{i}"), &format!("checkout-{i}"), &[]);
+        let id = snapshot.summary.id.clone();
+        backend.insert_snapshot(snapshot);
+        backend.set_remotes(
+            &id,
+            vec![gittsu_core::RemoteInfo {
+                name: "origin".into(),
+                fetch_url: format!("https://github.com/team/project-{i}.git"),
+            }],
+        );
+    }
+    let target = backend.repositories()[19].id.clone();
+    let (view, _, cx) = workspace_with_operations(cx, backend, WorkspaceServices::default());
+    cx.simulate_resize(gpui::size(px(900.), px(460.)));
+    cx.run_until_parked();
+    click(cx, "toolbar-repo-selector");
+    cx.simulate_input("TEAM/project-19");
+    cx.run_until_parked();
+    let list = cx.debug_bounds("repo-menu-list").expect("filtered list");
+    let row = cx
+        .debug_bounds("repo-menu-item-19")
+        .expect("matching repository");
+    let name = cx.debug_bounds("repo-menu-name-19").expect("usable name");
+    assert!(list.contains(&row.center()) && row.size.height == px(ControlMetrics::CONTROL_HEIGHT));
+    assert!(name.size.width > px(100.) && row.contains(&name.center()));
+    assert!(cx.debug_bounds("repo-menu-item-0").is_none());
+    click(cx, "repo-menu-item-19");
+    cx.read(|cx| assert_eq!(view.read(cx).active_repo_id(), Some(&target)));
+    click(cx, "toolbar-repo-selector");
+    cx.simulate_input("not-in-list");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("repo-menu-empty").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("repo-menu-list").is_none());
+    click(cx, "toolbar-repo-selector");
+    assert!(cx.debug_bounds("repo-menu-item-0").is_some());
+    click(cx, "repo-menu-add");
+    click(cx, "repo-menu-clone");
+    cx.read(|cx| {
+        assert!(matches!(
+            view.read(cx).dialog,
+            Some(DialogState::Clone { .. })
+        ));
     });
 }

@@ -274,6 +274,7 @@ fn presentation_modules_delegate_loading_and_projection() {
         "history",
         "changes",
         "context_menu",
+        "repository_picker",
         "toolbar",
         "main_pane",
         "commit_detail",

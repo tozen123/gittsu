@@ -12,6 +12,7 @@ mod live;
 mod loading;
 mod main_pane;
 mod overlays;
+mod repository_picker;
 mod settings;
 mod sidebar;
 mod status_bar;
@@ -166,6 +167,7 @@ pub struct WorkspaceView {
     diff_loading: bool,
     diff_error: Option<GitError>,
     open_menu: Option<OpenMenu>,
+    picker: repository_picker::RepositoryPicker,
     context_menu: Option<context_menu::ContextMenuState>,
     sidebar_width: f32,
     sidebar_resizing: bool,
@@ -283,6 +285,7 @@ impl WorkspaceView {
             diff_loading: false,
             diff_error: None,
             open_menu: None,
+            picker: repository_picker::RepositoryPicker::default(),
             context_menu: None,
             sidebar_width: ControlMetrics::SIDEBAR_WIDTH,
             sidebar_resizing: false,
@@ -441,6 +444,7 @@ impl WorkspaceView {
             Some(menu)
         };
         if self.open_menu == Some(OpenMenu::Repository) {
+            self.reset_repository_picker(cx);
             self.resolve_recent_repo_slugs(cx);
         }
         cx.notify();
@@ -760,13 +764,15 @@ impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = self.theme.colors;
 
-        let root = div().id("workspace-root");
-        Self::track_sidebar_drag(root, cx)
+        Self::track_sidebar_drag(div().id("workspace-root"), cx)
             .key_context("Workspace")
             .role(Role::Application)
             .aria_label("gittsu Git client")
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| {
+            .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                if this.is_menu_open(OpenMenu::Repository) {
+                    window.focus(&this.repo_selector_focus_handle, cx);
+                }
                 this.clear_selection_or_overlay(cx);
             }))
             .on_action(cx.listener(|this, _: &FocusNextControl, window, cx| {
@@ -868,7 +874,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         match menu {
-            OpenMenu::Repository => self.render_repo_dropdown(cx).into_any_element(),
+            OpenMenu::Repository => self.render_repo_dropdown(window, cx).into_any_element(),
             OpenMenu::Branch => self.render_branch_menu(window, cx).into_any_element(),
             OpenMenu::App => self.render_app_menu(cx).into_any_element(),
         }

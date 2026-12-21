@@ -246,6 +246,7 @@ pub(super) struct WorkspaceInputs {
     pub(super) changes_filter: Entity<TextInput>,
     pub(super) history_filter: Entity<TextInput>,
     pub(super) find_query: Entity<TextInput>,
+    pub(super) repository_filter: Entity<TextInput>,
     pub(super) github_filter: Entity<TextInput>,
 }
 
@@ -277,6 +278,8 @@ impl WorkspaceInputs {
             history_filter: cx
                 .new(|cx| TextInput::new(*theme, cx).placeholder("Filter subject, author or SHA")),
             find_query: cx.new(|cx| TextInput::new(*theme, cx).placeholder("Find in diff")),
+            repository_filter: cx
+                .new(|cx| TextInput::new(*theme, cx).placeholder("Filter repositories")),
             github_filter: cx
                 .new(|cx| TextInput::new(*theme, cx).placeholder("Filter by name or description")),
         }
@@ -365,6 +368,12 @@ impl WorkspaceInputs {
                     TextInputEvent::Changed => this.refresh_find(cx),
                 },
             ),
+            cx.subscribe(
+                &self.repository_filter,
+                |this, _, event: &TextInputEvent, cx| {
+                    this.on_repository_filter(*event, cx);
+                },
+            ),
             cx.subscribe(&self.github_filter, |this, _, _: &TextInputEvent, cx| {
                 this.refilter_github_repositories(cx);
             }),
@@ -375,7 +384,7 @@ impl WorkspaceInputs {
         ]
     }
 
-    pub(super) fn all(&self) -> [&Entity<TextInput>; 12] {
+    pub(super) fn all(&self) -> [&Entity<TextInput>; 13] {
         [
             &self.commit_summary,
             &self.commit_description,
@@ -389,6 +398,7 @@ impl WorkspaceInputs {
             &self.history_filter,
             &self.find_query,
             &self.github_filter,
+            &self.repository_filter,
         ]
     }
 }
