@@ -194,3 +194,11 @@ The release executable measured 14,342,656 bytes. The isolated Windows fixture p
 | 10,000 | 10 s | 1,351 ms | 1,439 ms | 78.2 MiB | 0.0 ms over 1,010 ms |
 
 The larger fixture exceeded the 500 ms startup target. These are individual runs with uncontrolled cache warmth. The disposable checkout has no commits, so the launch check does not exercise populated graph painting. Use the separate GPUI History interaction tests for viewport regressions and desktop profiling for sustained scrolling.
+
+## History and Git command overhead
+
+During one history scan, reuse successful object peeling for direct refs sharing an object ID. Resolve symbolic refs separately. Discard the lookup table after each scan so refreshes observe moved refs. Compare repositories with many shared tips and many unique tips separately, since unique tips still require object reads.
+
+Clone, fetch, pull and push share a runner. Pipe completion wakes the waiter when the last worker finishes. Keep the two-second inherited-pipe deadline and cancellation checks. The runner retains the last 64 KiB per stream in a ring buffer and formats stderr only on failure.
+
+An optimized Windows microbenchmark fed 16,384 chunks of 4 KiB into each buffer, using a black box on each input and resulting buffer. After one warm-up, five runs had median insertion times of 71.7 ms for the previous shifting buffer and 3.1 ms for the ring buffer. This synthetic 64 MiB stream isolates buffer maintenance. Typical Git progress output is much smaller. Measure end-to-end operations separately with matched remote, object and checkout states.

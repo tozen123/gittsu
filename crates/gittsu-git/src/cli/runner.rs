@@ -2,11 +2,12 @@
 use super::{CliGitOperations, MAX_DIAGNOSTIC_BYTES, classify_failure, hide_console_window};
 use gittsu_core::{CancellationToken, GitError, OperationContext, OperationProgress, ProgressSink};
 use std::{
+    collections::VecDeque,
     ffi::{OsStr, OsString},
     io::{Read, Write},
     path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, mpsc},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -188,9 +189,12 @@ impl GitCommand<'_> {
                 detail: format!("Could not start Git: {err}"),
             })?;
 
+        // Each pipe holds one sender until it finishes. The last drop wakes the
+        // waiter immediately, even when a worker unwinds.
+        let (pipes, drained) = mpsc::channel::<()>();
         let stdin_writer = self.stdin.and_then(|input| {
             child.stdin.take().map(|mut pipe| {
-                std::thread::spawn(move || {
+                pipe_worker(&pipes, move || {
                     // A broken pipe means Git exited early; its exit status reports why.
                     let _ = pipe.write_all(&input);
                 })
@@ -199,14 +203,15 @@ impl GitCommand<'_> {
         let stdout_reader = child
             .stdout
             .take()
-            .map(|mut pipe| std::thread::spawn(move || read_bounded(&mut pipe)));
+            .map(|mut pipe| pipe_worker(&pipes, move || read_bounded(&mut pipe)));
         let stderr_log = Arc::new(Mutex::new(StderrLog::default()));
         let stderr_reader = child.stderr.take().map(|pipe| {
             let log = Arc::clone(&stderr_log);
             let progress = Arc::clone(&ctx.progress);
-            std::thread::spawn(move || read_stderr(pipe, &log, &progress))
+            pipe_worker(&pipes, move || read_stderr(pipe, &log, &progress))
         });
 
+        drop(pipes);
         let status = wait_or_cancel(&mut child, &ctx.cancel);
         if self.operation == "commit"
             && self.expected_review.is_some()
@@ -220,13 +225,11 @@ impl GitCommand<'_> {
         };
         // A hook may retain inherited descriptors after the parent exits.
         let deadline = Instant::now() + Duration::from_secs(2);
-        while ![
-            stdin_writer.as_ref().is_none_or(JoinHandle::is_finished),
-            stdout_reader.as_ref().is_none_or(JoinHandle::is_finished),
-            stderr_reader.as_ref().is_none_or(JoinHandle::is_finished),
-        ]
-        .into_iter()
-        .all(std::convert::identity)
+        while drained.recv_timeout(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(CANCEL_INTERVAL),
+        ) == Err(mpsc::RecvTimeoutError::Timeout)
         {
             if Instant::now() >= deadline || ctx.cancel.is_cancelled() {
                 if status.success() {
@@ -239,21 +242,20 @@ impl GitCommand<'_> {
                     detail: String::new(),
                 });
             }
-            std::thread::sleep(Duration::from_millis(5));
         }
         join_quietly(stdin_writer);
         join_quietly(stderr_reader);
         let stdout = stdout_reader
             .and_then(|reader| reader.join().ok())
             .unwrap_or_default();
+        if status.success() {
+            return Ok(CommandOutput { stdout });
+        }
         let stderr = stderr_log
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .text();
 
-        if status.success() {
-            return Ok(CommandOutput { stdout });
-        }
         let stdout_text = String::from_utf8_lossy(&stdout).into_owned();
         let mut detail = stderr.trim().to_owned();
         if !stdout_text.trim().is_empty() {
@@ -266,6 +268,17 @@ impl GitCommand<'_> {
     }
 }
 
+fn pipe_worker<T: Send + 'static>(
+    pipes: &mpsc::Sender<()>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> JoinHandle<T> {
+    let guard = pipes.clone();
+    std::thread::spawn(move || {
+        let _guard = guard;
+        work()
+    })
+}
+
 fn read_bounded(mut pipe: impl Read) -> Vec<u8> {
     let mut tail = StderrLog::default();
     let mut buf = [0; 4096];
@@ -275,7 +288,7 @@ fn read_bounded(mut pipe: impl Read) -> Vec<u8> {
         }
         tail.push(&buf[..n]);
     }
-    tail.bytes
+    tail.bytes.into()
 }
 
 fn join_quietly<T>(handle: Option<JoinHandle<T>>) {
@@ -320,21 +333,20 @@ fn wait_or_cancel(
 
 #[derive(Default)]
 struct StderrLog {
-    bytes: Vec<u8>,
+    bytes: VecDeque<u8>,
 }
 
 impl StderrLog {
     fn push(&mut self, chunk: &[u8]) {
-        self.bytes.extend_from_slice(chunk);
-        if self.bytes.len() > MAX_DIAGNOSTIC_BYTES {
-            let excess = self.bytes.len() - MAX_DIAGNOSTIC_BYTES;
-            self.bytes.drain(..excess);
-        }
+        let tail = &chunk[chunk.len().saturating_sub(MAX_DIAGNOSTIC_BYTES)..];
+        let excess = (self.bytes.len() + tail.len()).saturating_sub(MAX_DIAGNOSTIC_BYTES);
+        self.bytes.drain(..excess);
+        self.bytes.extend(tail);
     }
 
     /// Diagnostic text with progress redraws (`\r`) collapsed to their final state.
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.bytes)
+    fn text(&mut self) -> String {
+        String::from_utf8_lossy(self.bytes.make_contiguous())
             .split('\n')
             .map(|line| {
                 line.rsplit('\r')
@@ -467,5 +479,16 @@ mod tests {
         let mut log = StderrLog::default();
         log.push(b"Receiving objects:  10%\rReceiving objects: 100%, done.\nfatal: boom\n");
         assert_eq!(log.text(), "Receiving objects: 100%, done.\nfatal: boom");
+    }
+
+    #[test]
+    fn diagnostic_tail_preserves_order_across_wraps() {
+        let mut log = StderrLog::default();
+        log.push(&vec![b'a'; MAX_DIAGNOSTIC_BYTES * 2]);
+        for _ in 0..103 {
+            log.push(b"xyz");
+        }
+        let expected = "a".repeat(MAX_DIAGNOSTIC_BYTES - 309) + &"xyz".repeat(103);
+        assert_eq!(log.text(), expected);
     }
 }

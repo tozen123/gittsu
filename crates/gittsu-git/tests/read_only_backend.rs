@@ -637,7 +637,17 @@ fn ancestor_tip_follows_descendants_and_ref_changes_invalidate_history() -> Resu
         ["tip", "middle", "base"]
     );
     repo.git(&["tag", "fresh", "HEAD~1"]);
+    repo.git(&["branch", "same-tip", "HEAD~1"]);
+    repo.git(&["tag", "-a", "annotated", "-m", "label", "HEAD~1"]);
     let next = backend.load_snapshot(&summary)?;
+    for name in ["same-tip", "annotated"] {
+        assert!(
+            next.history.commits()[1]
+                .refs
+                .iter()
+                .any(|label| label.name == name)
+        );
+    }
     assert!(
         next.history.commits()[1]
             .refs

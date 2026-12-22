@@ -41,6 +41,9 @@ fn collect_refs(repo: &gix::Repository) -> RefSnapshot {
     let head_ref = name.ok().flatten().map(|name| name.as_bstr().to_string());
 
     let mut fingerprint = Vec::new();
+    // Share successful peels only within this scan. Symbolic refs still need
+    // resolution and failures must continue to mark the result incomplete.
+    let mut peeled_ids = HashMap::new();
 
     if let Ok(platform) = repo.references()
         && let Ok(iter) = platform.all()
@@ -58,16 +61,27 @@ fn collect_refs(repo: &gix::Repository) -> RefSnapshot {
             if full_name.starts_with("refs/remotes/") && full_name.ends_with("/HEAD") {
                 continue;
             }
-            let Ok(peeled) = reference.peel_to_id_packed(packed) else {
+            if !["refs/heads/", "refs/tags/", "refs/remotes/"]
+                .iter()
+                .any(|prefix| full_name.starts_with(prefix))
+            {
+                continue;
+            }
+            let direct = reference.try_id().map(gix::Id::detach);
+            let cached = direct.and_then(|id| peeled_ids.get(&id).copied());
+            let peeled = if let Some(id) = cached {
+                id
+            } else if let Ok(id) = reference.peel_to_id_packed(packed) {
+                let id = id.detach();
+                if let Some(key) = direct {
+                    peeled_ids.insert(key, id);
+                }
+                id
+            } else {
                 incomplete = true;
                 continue;
             };
-            if full_name.starts_with("refs/heads/")
-                || full_name.starts_with("refs/tags/")
-                || full_name.starts_with("refs/remotes/")
-            {
-                fingerprint.push((peeled.detach(), full_name));
-            }
+            fingerprint.push((peeled, full_name));
         }
     } else {
         incomplete = true;
