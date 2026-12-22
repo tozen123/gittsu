@@ -856,7 +856,7 @@ impl Render for WorkspaceView {
             .child(self.render_sidebar_resize_handle(cx))
             .children(self.render_status_details())
             .when_some(self.open_menu, |this, menu| {
-                this.child(Self::render_menu_backdrop(cx))
+                this.child(self.header_menu_backdrop(cx))
                     .child(self.render_open_menu(menu, window, cx))
             })
             .when_some(self.render_context_menu(window, cx), |this, menu| {
@@ -880,8 +880,14 @@ impl WorkspaceView {
         }
     }
 
-    /// Transparent backdrop under an open menu: a click anywhere outside the menu closes it.
-    fn render_menu_backdrop(cx: &mut Context<Self>) -> impl IntoElement {
+    fn header_menu_backdrop(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        Self::render_menu_backdrop(cx)
+            .debug_selector(|| "header-menu-overlay".into())
+            .bg(self.theme.colors.overlay)
+    }
+
+    /// Keep the toolbar interactive and leave context menu backdrops transparent.
+    fn render_menu_backdrop(cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id("menu-backdrop")
             .absolute()

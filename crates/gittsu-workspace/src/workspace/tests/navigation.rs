@@ -201,6 +201,32 @@ fn dragging_the_sidebar_handle_resizes_sidebar_and_repo_section(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn header_menus_dim_only_the_workspace_until_dismissed(cx: &mut TestAppContext) {
+    let (_, _, cx) =
+        workspace_with_operations(cx, MockGitBackend::standard(), WorkspaceServices::default());
+    cx.simulate_resize(gpui::size(px(1000.), px(600.)));
+    cx.run_until_parked();
+    for selector in [
+        "toolbar-repo-selector",
+        "toolbar-branch-selector",
+        "toolbar-app-menu",
+    ] {
+        click(cx, selector);
+        let overlay = cx
+            .debug_bounds("header-menu-overlay")
+            .expect("menu overlay");
+        assert_eq!(
+            overlay.origin,
+            gpui::point(px(0.), px(ControlMetrics::TOOLBAR_HEIGHT))
+        );
+        assert_eq!(overlay.bottom_right(), gpui::point(px(1000.), px(600.)));
+        cx.simulate_click(gpui::point(px(12.), px(590.)), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("header-menu-overlay").is_none());
+    }
+}
+
+#[gpui::test]
 fn hamburger_menu_switches_appearance_and_closes(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys(default_keybindings()));
     let backend = Arc::new(MockGitBackend::standard());

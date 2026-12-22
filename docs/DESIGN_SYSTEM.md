@@ -36,7 +36,7 @@ The hamburger button opens a right-aligned popover that holds app-level settings
 - **GitHub** (only when a client ID is configured): `Sign in to GitHub…` (log-in icon) while signed out, `Checking sign-in…` while the saved token is confirmed, or `Signed in as <login>` with `Sign Out` (log-out icon).
 - **Settings:** visible but disabled, reserving the place for future application settings.
 
-Any open menu closes on `Escape`, on choosing an item, or on a click anywhere outside it (a transparent backdrop under the popover).
+The repository, branch and hamburger menus dim the workspace below the toolbar using the theme’s translucent `overlay` color. Keep the toolbar interactive and context menu backdrops transparent. Menus close on `Escape`, on selection or on an outside click.
 
 ## Live refresh behavior
 
